@@ -12,6 +12,8 @@ void ui_theme_apply(int idx);
 
 /* Widgets (ui_widget.c) */
 void ui_widgets_tick(void);
+int ui_core_page_n(void);
+const ui_settings_page_t *ui_core_page_at(int idx, const char **name);
 
 /* State (ui.c, ui_settings.c) */
 bool             ui_ready(void);                        /* ui_init() done */

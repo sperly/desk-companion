@@ -1,0 +1,6 @@
+config DESK_WIDGET_CALC
+    bool "Calculator widget"
+    default y
+    help
+        A simple calculator on the dashboard. Off on the dashboard until
+        switched on in Settings.

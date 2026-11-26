@@ -175,7 +175,7 @@ static void drag_demo(lv_display_t *d, const char *dir)
     run_ms(100);
     shot(d, dir, NULL, "drag_7_tap");
 
-    char saved[128] = "";
+    char saved[256] = "";
     settings_get_value("ui.layout", saved, sizeof(saved), false);
     printf("saved ui.layout = \"%s\"\n", saved);
     settings_unset("ui.layout");
@@ -200,6 +200,14 @@ int sim_shots(const char *dir, const char *only_theme)
     ui_set_host(&host);
     ui_init(0);
     ui_previews_run(UI_PREVIEW_DATA, NULL);
+
+    /* Every widget on the dashboard, also those that start switched off. */
+    char all[512] = "";
+    for (int i = 0; i < ui_widget_n(); i++) {
+        strncat(all, i ? "," : "", sizeof(all) - strlen(all) - 1);
+        strncat(all, ui_widget_at(i)->name, sizeof(all) - strlen(all) - 1);
+    }
+    ui_set_layout(all);
     ui_update_status(true, "Swedspot_Guest");
 
     lv_indev_t *touch = lv_indev_create();
@@ -227,12 +235,12 @@ int sim_shots(const char *dir, const char *only_theme)
         ui_settings_open();
         shot(d, dir, theme, "settings");
 
-        /* Every widget's settings sheet, filled in by its preview. */
-        for (int i = 0; i < ui_widget_n(); i++) {
-            const ui_widget_t *w = ui_widget_at(i);
-            if (w->settings && ui_settings_page_open(w->name)) {
-                ui_previews_run(UI_PREVIEW_SHEET, w->name);
-                shot(d, dir, theme, w->name);
+        /* Every settings sheet (core pages and widgets'), filled in by its preview. */
+        for (int i = 0; i < ui_settings_page_count(); i++) {
+            const char *name = ui_settings_page_name(i);
+            if (ui_settings_page_open(name)) {
+                ui_previews_run(UI_PREVIEW_SHEET, name);
+                shot(d, dir, theme, name);
             }
         }
 

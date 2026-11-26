@@ -26,7 +26,7 @@ PKGS  := sdl2 libcurl libcjson openssl libjpeg
 
 INCS  := -I$(BUILD) -I$(SIM)/include -I$(LVGL) -I$(LVGL)/include -I$(LVGL)/src \
          -I$(COMP)/settings/include -I$(COMP)/net/include -I$(COMP)/sdcard/include -I$(COMP)/webclient/include \
-         -I$(COMP)/board/include -I$(COMP)/audio/include -I$(COMP)/ui/include -I$(COMP)/ui -I$(ROOT)/main
+         -I$(COMP)/board/include -I$(COMP)/audio/include -I$(COMP)/location/include -I$(COMP)/ui/include -I$(COMP)/ui -I$(ROOT)/main
 CFLAGS := -O1 -g -std=gnu11 -Wall -Wno-unused-parameter -Wno-missing-field-initializers -Wno-deprecated-declarations \
           -D_GNU_SOURCE -DLV_CONF_INCLUDE_SIMPLE $(INCS) $(shell pkg-config --cflags $(PKGS))
 LVCFLAGS := -O1 -std=gnu11 -w -D_GNU_SOURCE -DLV_CONF_INCLUDE_SIMPLE $(INCS) $(shell pkg-config --cflags $(PKGS))
@@ -40,6 +40,7 @@ WIDGET_SRC := $(foreach w,$(WIDGETS),$(wildcard $(ROOT)/widgets/$(w)/*.c))
 
 SHIM  := $(wildcard $(SIM)/src/*.c)
 REAL  := $(COMP)/settings/settings.c $(COMP)/net/net_settings.c $(COMP)/audio/sounds.c \
+         $(wildcard $(COMP)/location/*.c) \
          $(wildcard $(COMP)/ui/*.c) $(ROOT)/main/ui_bridge.c $(ROOT)/main/core_settings.c \
          $(ROOT)/main/sd_config.c $(WIDGET_SRC)
 LVSRC := $(shell find $(LVGL)/src -name '*.c' -not -path '*/drivers/*' -not -path '*/test/*') \

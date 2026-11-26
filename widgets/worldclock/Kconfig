@@ -1,0 +1,6 @@
+config DESK_WIDGET_WORLDCLOCK
+    bool "World clock widget"
+    default y
+    help
+        The time in three cities of your choice, with day/night and the
+        difference to local time. Off on the dashboard until switched on in Settings.

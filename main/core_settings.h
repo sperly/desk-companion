@@ -4,7 +4,7 @@
 
 #include <stdint.h>
 
-#define CORE_LAYOUT_MAX 96
+#define CORE_LAYOUT_MAX 200
 
 typedef struct {
     uint8_t brightness;                 /* display.brightness, 0-100 % */

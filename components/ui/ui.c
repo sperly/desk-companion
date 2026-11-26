@@ -30,9 +30,10 @@
 #define STRIP_H    62
 #define PAGE_W     (SCREEN_W - 2 * MARGIN)
 #define PAGE_H     (SCREEN_H - MARGIN - STRIP_H)
-#define MAX_PAGES  6
+#define MAX_PAGES  8
+#define CORE_LAYOUT_TEXT 256    /* room for ui.layout */
 #define PAGE_SLOTS 4
-#define MAX_WIDGETS 16
+#define MAX_WIDGETS 24
 
 #define CARD_PAD   22           /* g_st.card padding (ui_theme.c) */
 #define GRIP_SIZE  84           /* touch area in a card's top-right corner */
@@ -259,12 +260,16 @@ static bool layout_parse(const char *text)
     return true;
 }
 
-/* Default: every widget in registry order, each page filled with as many as fit. */
+/* Default: every widget not marked default_off, in registry order, each page filled with
+ * as many as fit. */
 static void layout_default(void)
 {
     char text[MAX_WIDGETS * 24] = "";
     for (int i = 0; i < widget_count(); i++) {
-        strncat(text, i ? "," : "", sizeof(text) - strlen(text) - 1);
+        if (ui_widget_at(i)->default_off) {
+            continue;
+        }
+        strncat(text, text[0] ? "," : "", sizeof(text) - strlen(text) - 1);
         strncat(text, ui_widget_at(i)->name, sizeof(text) - strlen(text) - 1);
     }
     layout_parse(text);
@@ -350,7 +355,7 @@ static void layout_apply(void)
 
 static void layout_save(void)
 {
-    char text[128];
+    char text[CORE_LAYOUT_TEXT];
     layout_format(text, sizeof(text));
     settings_set_value("ui.layout", text);
 }
@@ -720,7 +725,7 @@ void ui_init(int theme)
     build_strip();
     ui_settings_init(s_screen);     /* above the pages and the strip */
 
-    char layout[128] = "";
+    char layout[CORE_LAYOUT_TEXT] = "";
     settings_get_value("ui.layout", layout, sizeof(layout), false);
     if (!layout_parse(layout)) {
         layout_default();
@@ -765,6 +770,7 @@ void ui_show_page(int idx)
 void ui_set_theme(int idx)
 {
     ui_theme_apply(idx);
+    ui_publish("theme", ui_theme_current());    /* for widgets with styles of their own */
     restyle_drag_parts();
     ui_show_page(s_current);            /* dots use style references that must be re-applied */
     ui_settings_refresh();
@@ -808,13 +814,13 @@ bool ui_set_layout(const char *layout)
     if (!s_screen || s_drag.lifted) {
         return false;
     }
-    char cur[128];
+    char cur[CORE_LAYOUT_TEXT];
     layout_format(cur, sizeof(cur));
     const bool ok = layout && layout[0] && layout_parse(layout);
     if (!ok) {
         layout_default();
     }
-    char now[128];
+    char now[CORE_LAYOUT_TEXT];
     layout_format(now, sizeof(now));
     if (strcmp(cur, now) != 0) {
         layout_apply();

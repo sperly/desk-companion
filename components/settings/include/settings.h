@@ -50,6 +50,7 @@ enum {
 /** One setting: its key, how it is shown and checked, and where it lives. */
 typedef struct {
     const char *key;                    /* dotted name, e.g. "mail.user"; unique across all groups */
+    const char *alias;                  /* a former key that still works (console, DESK.CFG), NULL = none */
     const char *label;                  /* short name on the touch sheet, NULL = key */
     const char *help;                   /* one line for the console listing */
     const char *hint;                   /* STR: placeholder text on the touch sheet */
@@ -117,7 +118,7 @@ const settings_group_t *settings_group_find(const char *name);
 size_t settings_key_count(void);
 const setting_def_t *settings_key_info(size_t index);
 
-/** Description of a setting by key, NULL if unknown. */
+/** Description of a setting by key (or its alias), NULL if unknown. */
 const setting_def_t *settings_find(const char *key);
 
 /**

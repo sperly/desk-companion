@@ -9,8 +9,13 @@ dropping its folder (or a git clone of its repo) in here.
 ```
 widgets/
   enabled.py          which widgets are on, for the PC simulator build
-  clock/  weather/  mail/  spotify/  news/
+  clock/  analog/  weather/  mail/  spotify/  news/  worldclock/
+  calendar/  stopwatch/  sun/  moon/  calc/
 ```
+
+Shared services a widget may use live in `components/`: `settings`, `ui` (the widget API),
+`net`, `webclient` (HTTPS), `location` (the device's place, set once in Settings >
+Location, used by weather, sun and moon), `audio` and `sdcard`.
 
 Each folder is its own ESP-IDF component (the root `CMakeLists.txt` lists `widgets` in
 `EXTRA_COMPONENT_DIRS`), named after the folder.
@@ -106,6 +111,7 @@ static const ui_widget_t s_widget = {
     .order = 30,                     /* place in Settings and in the default layout */
     .weight = 33,                    /* share of the page width next to other cards */
     .min_w = 440,                    /* narrowest width that still looks right */
+    .default_off = false,            /* true: built, but on the dashboard only once switched on */
     .create = mail_create,           /* build the card once, in its "no data yet" state */
     .update = mail_update,           /* optional: data on a topic */
     .tick = NULL,                    /* optional: once a second */
@@ -117,7 +123,12 @@ UI_WIDGET_REGISTER(s_widget)
 ```
 
 The core calls `start` once the network is set up, and `console` when the serial
-console starts. Orders in use: clock 10, weather 20, mail 30, spotify 40, news 50.
+console starts. Orders in use: clock 10, analog 12, weather 20, mail 30, spotify 40,
+news 50, worldclock 60, calendar 70, stopwatch 80, sun 90, moon 95, calc 100.
+
+A widget with `default_off` is left out of the default layout: it appears on the
+dashboard once switched on in Settings > Dashboard. Use it for widgets that not everyone
+wants; the dashboard of an existing device doesn't change when one is added.
 
 ### Getting data to the card
 
@@ -136,6 +147,10 @@ void mail_card_push(void)            /* called by the service after each fetch *
 ```
 
 Every widget's `update(topic, data)` gets the call; ignore the topics you don't use.
+Two topics come from the core: `"theme"` after a theme switch (re-apply styles of your
+own, such as a font at a size `g_st` doesn't have) and `"time"` (the screenshots' fixed
+time). For anything shown as a time or date, use `ui_time()` instead of `time(NULL)`, so
+the screenshots show the fixed time.
 The pointer is valid only during the call, so copy what you need. `create` should pull
 the current data itself (from the service's getter), because cards are rebuilt when the
 layout or theme changes. `data` may be NULL, meaning "nothing yet".
@@ -143,7 +158,14 @@ layout or theme changes. `data` may be NULL, meaning "nothing yet".
 Card functions run on the LVGL task with the lock held. Never block in them: no network
 or file access. Build from the shared styles in `g_st` and the helpers in `ui_widget.h`
 (`ui_card_create`, `ui_card_header`, `ui_label_line`, `ui_row`, ...) so a theme switch
-restyles the card with everything else.
+restyles the card with everything else. `ui_card_header` takes a Material icon (`IC_*`),
+a weather icon as `WI_* | UI_ICON_WX`, or 0 for none; the icon fonts are subsets, so a new
+icon means regenerating them (see `components/ui/fonts/LICENSES.md`). Graphics such as a
+dial are drawn in an `LV_EVENT_DRAW_MAIN` handler with LVGL's draw functions and the
+current theme's colours (`ui_theme_current()`); see `analog/` and `moon/`.
+
+A setting changed from the console or a sheet calls listeners in the task that changed
+it. Don't touch LVGL there: set a flag and act on it in `tick` (see `sun/`).
 
 ### Settings
 
@@ -176,6 +198,7 @@ and in DESK.CFG. Rules:
 - Keys start with the group name (`mail.`) and are unique across the firmware.
 - `nvs_key` is at most 15 characters. Never change it once released: it's where the
   stored value lives.
+- A key that is renamed keeps working through `.alias = "old.key"` (console and DESK.CFG).
 - `SETTING_SECRET` masks the value in listings and on the sheet; `SETTING_HIDDEN` keeps it
   off the generated sheet (console and DESK.CFG only).
 - React to changes with `settings_add_listener("mail.", cb, NULL)`, for example to fetch
@@ -187,8 +210,9 @@ visible text setting, a - / + stepper per number, choice or on/off, and Save. Op
 fields add a summary and status line on the card, a check of the values before saving,
 an "Import from SD card" button and a clear button such as "Remove account" (see
 `mail_settings.c` and `spotify_settings.c`). A widget that needs a sheet of its own, like
-the weather place search, sets `.open` and builds it with `ui_sheet_create()` and
-`ui_sheet_open()`.
+the world clock's city wheels, sets `.open` and builds it with `ui_sheet_create()` and
+`ui_sheet_open()`. A core service registers a card of its own with
+`UI_SETTINGS_PAGE_REGISTER(name, page)` (see `components/location`).
 
 ### Console commands
 

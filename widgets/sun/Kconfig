@@ -1,0 +1,6 @@
+config DESK_WIDGET_SUN
+    bool "Sunrise and sunset widget"
+    default y
+    help
+        Sunrise, sunset and day length for the location, optionally with the
+        golden and blue hours. Off on the dashboard until switched on in Settings.

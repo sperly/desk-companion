@@ -4,11 +4,11 @@
 # (Requirements cannot depend on Kconfig: ESP-IDF collects them before it reads the config.)
 set(srcs)
 if(CONFIG_DESK_WIDGET_WEATHER)
-    set(srcs "weather_card.c" "weather.c" "weather_text.c" "weather_settings.c" "weather_console.c")
+    set(srcs "weather_card.c" "weather.c" "weather_text.c" "weather_settings.c")
 endif()
 
 idf_component_register(
     SRCS ${srcs}
-    PRIV_REQUIRES ui lvgl__lvgl settings net webclient console log freertos
+    PRIV_REQUIRES ui lvgl__lvgl settings location net webclient console log freertos
     WHOLE_ARCHIVE
 )

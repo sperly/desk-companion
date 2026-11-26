@@ -25,7 +25,7 @@
 #define MARGIN          UI_SHEET_MARGIN
 #define MAX_THEMES      8
 #define MAX_SHEETS      16
-#define MAX_PAGES       8               /* widget cards on the settings screen */
+#define MAX_PAGES       16              /* cards with a sheet on the settings screen */
 #define BRIGHT_MIN      10
 #define BRIGHT_MAX      100
 #define BRIGHT_STEP     10
@@ -34,6 +34,8 @@
 #define FORM_FIELDS     4
 #define FORM_STEPS      4
 #define MSG_SHOW_MS     5000            /* an action's message hides the status line this long */
+#define CARDS_FIT       6               /* cards in a row that share the screen width */
+#define CARD_W          340             /* card width in a row with more, which scrolls */
 
 #define C(x) lv_color_hex(x)
 
@@ -46,10 +48,12 @@ static lv_obj_t *s_settings;
 static lv_obj_t *s_tiles[MAX_THEMES];
 static lv_obj_t *s_bar, *s_bright_value;
 
-/* A widget's card on the settings screen, and its generated sheet (NULL with a custom one). */
+/* A card on the settings screen (a core page or a widget's), and its generated sheet
+ * (NULL with a custom one). */
 typedef struct form form_t;
 static struct {
-    const ui_widget_t *w;
+    const char *name, *title;
+    const ui_settings_page_t *pg;
     lv_obj_t *value, *status, *btn_label;
     form_t *form;
 } s_pages[MAX_PAGES];
@@ -73,7 +77,7 @@ struct form {
 };
 
 /* Dashboard card and the widgets sheet. */
-#define WIDGETS_MAX 16
+#define WIDGETS_MAX 24
 static lv_obj_t *s_widgets, *s_dash_value, *s_widgets_msg;
 static struct {
     lv_obj_t *card, *btn, *btn_label;
@@ -109,6 +113,17 @@ static lv_obj_t *big_symbol(lv_obj_t *parent, const char *text)
 }
 
 /* A card that is as tall as its content (the default card is 100 % of its parent). */
+/* A row that scrolls sideways with a finger, snapping to its cards. */
+static void scroll_row(lv_obj_t *row)
+{
+    lv_obj_add_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(row, LV_DIR_HOR);
+    lv_obj_set_scroll_snap_x(row, LV_SCROLL_SNAP_START);
+    lv_obj_set_scrollbar_mode(row, LV_SCROLLBAR_MODE_ACTIVE);
+    lv_obj_add_style(row, &g_st.divider, LV_PART_SCROLLBAR);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLL_ELASTIC);
+}
+
 static lv_obj_t *card(lv_obj_t *parent)
 {
     lv_obj_t *c = ui_card_create(parent);
@@ -314,13 +329,12 @@ static void page_card_cb(lv_event_t *e)
 
 static void build_page_card(lv_obj_t *parent, int idx)
 {
-    const ui_settings_page_t *pg = s_pages[idx].w->settings;
+    const ui_settings_page_t *pg = s_pages[idx].pg;
     lv_obj_t *c = card(parent);
-    lv_obj_set_flex_grow(c, 1);
 
     lv_obj_t *head = ui_row(c);
     lv_obj_set_style_pad_gap(head, 12, 0);
-    ui_label(head, &g_st.heading, pg->title ? pg->title : s_pages[idx].w->title);
+    ui_label(head, &g_st.heading, pg->title ? pg->title : s_pages[idx].title);
     lv_obj_t *st = ui_label(head, &g_st.small_muted, "");
     /* One line: a long status ends in "..." instead of wrapping and pushing the button down. */
     lv_label_set_long_mode(st, LV_LABEL_LONG_MODE_DOTS);
@@ -345,7 +359,6 @@ static void dashboard_card_cb(lv_event_t *e)
 static void build_dashboard_card(lv_obj_t *parent)
 {
     lv_obj_t *c = card(parent);
-    lv_obj_set_flex_grow(c, 1);
     ui_label(c, &g_st.heading, "DASHBOARD");
     s_dash_value = ui_one_line(c, &g_st.text_strong, "");
 
@@ -380,18 +393,23 @@ static void build_settings(lv_obj_t *s)
     }
     build_dashboard_card(row);
 
-    /* A grid, so the cards share the width and stretch to the tallest one in every theme. */
+    /* A grid, so the cards stretch to the tallest one in every theme. Up to CARDS_FIT
+     * cards share the width; more get a fixed width and the row scrolls sideways. */
     static int32_t cols[MAX_PAGES + 3];
     static const int32_t rows[] = { LV_GRID_CONTENT, LV_GRID_TEMPLATE_LAST };
+    const int n = (int)lv_obj_get_child_count(row);
     int ncol = 0;
-    for (uint32_t i = 0; i < lv_obj_get_child_count(row) && ncol < MAX_PAGES + 2; i++) {
-        lv_obj_set_grid_cell(lv_obj_get_child(row, (int32_t)i), LV_GRID_ALIGN_STRETCH, ncol, 1,
-                             LV_GRID_ALIGN_STRETCH, 0, 1);
-        cols[ncol++] = LV_GRID_FR(1);
+    for (int i = 0; i < n && ncol < MAX_PAGES + 2; i++) {
+        lv_obj_set_grid_cell(lv_obj_get_child(row, i), LV_GRID_ALIGN_STRETCH, ncol, 1, LV_GRID_ALIGN_STRETCH, 0, 1);
+        cols[ncol++] = n <= CARDS_FIT ? LV_GRID_FR(1) : CARD_W;
     }
     cols[ncol] = LV_GRID_TEMPLATE_LAST;
     lv_obj_set_layout(row, LV_LAYOUT_GRID);
     lv_obj_set_grid_dsc_array(row, cols, rows);
+    if (n > CARDS_FIT) {
+        lv_obj_set_width(row, lv_pct(100));
+        scroll_row(row);
+    }
 }
 
 /* ========================================================= Generated sheets == */
@@ -688,16 +706,15 @@ static lv_obj_t *form_row(lv_obj_t *col, int32_t y)
     return r;
 }
 
-static form_t *build_form(const ui_widget_t *w)
+static form_t *build_form(const ui_settings_page_t *pg, const char *title)
 {
-    const ui_settings_page_t *pg = w->settings;
     const settings_group_t *g = settings_group_find(pg->group);
     form_t *f = calloc(1, sizeof(*f));
     if (!f) {
         return NULL;
     }
     f->pg = pg;
-    f->sheet = ui_sheet_create(pg->title ? pg->title : w->title);
+    f->sheet = ui_sheet_create(pg->title ? pg->title : title);
 
     /* Left column; scrolls if a group has more than fits. */
     lv_obj_t *col = plain_box(f->sheet);
@@ -797,7 +814,7 @@ static void open_page(int idx)
     if (idx < 0 || idx >= s_page_n) {
         return;
     }
-    const ui_settings_page_t *pg = s_pages[idx].w->settings;
+    const ui_settings_page_t *pg = s_pages[idx].pg;
     if (pg->open) {
         pg->open();
         return;
@@ -820,7 +837,7 @@ static void open_page(int idx)
 static void pages_refresh(void)
 {
     for (int i = 0; i < s_page_n; i++) {
-        const ui_settings_page_t *pg = s_pages[i].w->settings;
+        const ui_settings_page_t *pg = s_pages[i].pg;
         char v[96] = "";
         const bool set_up = pg->summary ? pg->summary(v, sizeof(v)) : true;
         lv_label_set_text(s_pages[i].value, v);
@@ -917,11 +934,19 @@ static void build_widgets_in(lv_obj_t *s)
     lv_obj_set_size(row, SCREEN_W - 2 * MARGIN, 220);
     lv_obj_set_style_pad_gap(row, 16, 0);
 
+    /* Up to CARDS_FIT widgets share the width; more get a fixed width and the row scrolls. */
     const int n = ui_widget_count() < WIDGETS_MAX ? ui_widget_count() : WIDGETS_MAX;
+    if (n > CARDS_FIT) {
+        scroll_row(row);
+    }
     for (int i = 0; i < n; i++) {
         lv_obj_t *c = card(row);
-        lv_obj_set_flex_grow(c, 1);
-        lv_obj_set_width(c, 0);
+        if (n > CARDS_FIT) {
+            lv_obj_set_width(c, CARD_W);
+        } else {
+            lv_obj_set_flex_grow(c, 1);
+            lv_obj_set_width(c, 0);
+        }
         lv_obj_set_height(c, lv_pct(100));
         lv_obj_set_style_pad_gap(c, 8, 0);
         ui_label(c, &g_st.heading, ui_widget_title(i));
@@ -983,18 +1008,27 @@ void ui_settings_init(lv_obj_t *screen)
 {
     s_screen = screen;
     s_page_n = 0;
+    for (int i = 0; i < ui_core_page_n() && s_page_n < MAX_PAGES; i++) {
+        const char *name = NULL;
+        const ui_settings_page_t *pg = ui_core_page_at(i, &name);
+        s_pages[s_page_n].name = name;
+        s_pages[s_page_n].title = name;
+        s_pages[s_page_n++].pg = pg;
+    }
     for (int i = 0; i < ui_widget_n() && s_page_n < MAX_PAGES; i++) {
         const ui_widget_t *w = ui_widget_at(i);
         if (w->settings) {
-            s_pages[s_page_n++].w = w;
+            s_pages[s_page_n].name = w->name;
+            s_pages[s_page_n].title = w->title;
+            s_pages[s_page_n++].pg = w->settings;
         }
     }
 
     s_settings = sheet_new();
     build_settings(s_settings);
     for (int i = 0; i < s_page_n; i++) {
-        if (!s_pages[i].w->settings->open) {
-            s_pages[i].form = build_form(s_pages[i].w);
+        if (!s_pages[i].pg->open) {
+            s_pages[i].form = build_form(s_pages[i].pg, s_pages[i].title);
         }
     }
     build_widgets();
@@ -1034,15 +1068,25 @@ void ui_settings_open(void)
     ui_sheet_open(s_settings);
 }
 
-bool ui_settings_page_open(const char *widget)
+bool ui_settings_page_open(const char *name)
 {
     for (int i = 0; i < s_page_n; i++) {
-        if (strcmp(s_pages[i].w->name, widget) == 0) {
+        if (strcmp(s_pages[i].name, name) == 0) {
             open_page(i);
             return true;
         }
     }
     return false;
+}
+
+int ui_settings_page_count(void)
+{
+    return s_page_n;
+}
+
+const char *ui_settings_page_name(int idx)
+{
+    return idx >= 0 && idx < s_page_n ? s_pages[idx].name : NULL;
 }
 
 void ui_widgets_open(void)

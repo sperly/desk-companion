@@ -1,0 +1,6 @@
+config DESK_WIDGET_ANALOG
+    bool "Analogue clock widget"
+    default y
+    help
+        A dial clock in several styles (Settings > Analogue clock). Off on the
+        dashboard until switched on in Settings.

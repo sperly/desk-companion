@@ -77,7 +77,9 @@ void ui_set_host(const ui_host_t *host);
 /* ---- Settings (touch) ---- */
 
 void ui_settings_open(void);                    /* settings sheet, opened by the gear button */
-bool ui_settings_page_open(const char *widget); /* a widget's settings sheet; false if it has none */
+bool ui_settings_page_open(const char *name);   /* a settings sheet by widget or page name; false if none */
+int  ui_settings_page_count(void);              /* cards on the Settings screen with a sheet ... */
+const char *ui_settings_page_name(int idx);     /* ... and their names, for the screenshots */
 void ui_widgets_open(void);                     /* which widgets are on the dashboard */
 void ui_close_sheets(void);                     /* hide every settings sheet */
 

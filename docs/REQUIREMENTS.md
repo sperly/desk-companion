@@ -117,8 +117,8 @@ All "Assumed" pins must be checked against the Guition schematic (the PDF in the
 
 - W-WX-1: Current conditions plus a **3-day forecast**. (Decided)
 - W-WX-2: Provider Open-Meteo (no API key). Location(s), units and refresh interval are settings. (Decided)
-- W-WX-4: **Location picker backend (built, verified).** Open-Meteo has no "list all places in a country" endpoint, so the picker is a type-ahead search: `weather_search(text)` (2+ characters, up to 10 candidates with region, country, coordinates and population) limited to the country in `weather.country` (default `SE`, empty = worldwide). `weather_select(place)` stores the exact position (`weather.coords`) together with a label (`weather.location`), so places that share a name are not mixed up. Setting `weather.location` by hand (or `unset`) falls back to a plain name lookup. Console: `weather search <text>`, `weather pick <n>`. The settings screen will call the same API with the on-screen keyboard (UTF-8, so å/ä/ö can be typed; the serial console cannot send them). Search ignores accents (`Malmo` finds Malmö); local spellings that differ more, such as `Goteborg` for Göteborg, are not matched, but the English name `Gothenburg` is.
-- W-WX-3: Backend built and verified on hardware (headless). The location is a city name resolved with the Open-Meteo geocoding API (cached until the name changes). The data holds current temperature, feels-like, wind, weather code and day/night, plus 4 daily entries (today + 3) with min/max, weather code and rain probability. Settings: `weather.location`, `weather.units` (metric: degC and m/s, imperial: degF and mph), `weather.refresh_min` (5-240). Changing a setting refetches immediately; failures retry with backoff (30 s up to 10 min).
+- W-WX-4: **Location (built).** The place is a shared service, `components/location`, used by weather, sun and moon: settings `location.name`, `location.country` (search filter, default `SE`, empty = worldwide) and `location.coords` (hidden). The old keys `weather.location`, `weather.country` and `weather.coords` still work as aliases and use the same NVS entries, so a stored place carried over. Search is a type-ahead on the Open-Meteo geocoding API (`location_search`, 2+ characters, up to 10 candidates); a pick stores the exact position with a label. A name set by hand is looked up once the network is ready and the position is stored. Console: `location`, `location search <text>`, `location pick <n>`; touch: Settings > Location. Search ignores accents (`Malmo` finds Malmö); local spellings that differ more, such as `Goteborg` for Göteborg, are not matched, but the English name `Gothenburg` is.
+- W-WX-3: Backend built and verified on hardware (headless). The location is a city name resolved with the Open-Meteo geocoding API (cached until the name changes). The data holds current temperature, feels-like, wind, weather code and day/night, plus 4 daily entries (today + 3) with min/max, weather code and rain probability. Settings: `weather.units` (metric: degC and m/s, imperial: degF and mph), `weather.refresh_min` (5-240). Changing a setting refetches immediately; failures retry with backoff (30 s up to 10 min).
 
 ### 4.5 News (W-NEWS)
 
@@ -135,6 +135,18 @@ All "Assumed" pins must be checked against the Guition schematic (the PDF in the
 - W-SND-4: Sounds are generated or embedded in firmware (no files required); a "test sound" action exists in settings and on the serial console.
 - W-SND-5: Notification sound may be disabled and respects a volume of 0.
 - W-SND-6: Works headless; no display needed to hear it.
+
+### 4.7 Optional widgets (W-OPT)
+
+Built in by default (each has its `CONFIG_DESK_WIDGET_*` switch), but not on the dashboard until switched on in Settings > Dashboard. Built, not yet tried on the display.
+
+- W-OPT-1 World clock (`worldclock`): the time in three cities picked from a built-in list of 51 (`worldclock.city1..3`, wheels on its settings sheet), with day/night, Today/Tomorrow/Yesterday and the difference to local time. Each city's POSIX zone rule is evaluated by the widget itself, so the device's own `TZ` is never switched; checked against glibc for every city every 30 min over 2025-2027.
+- W-OPT-2 Analogue clock (`analog`): dial styles classic, roman, station (railway), minimal and dots (`analog.style`), second hand and date window on/off (`analog.seconds`, `analog.date`). Theme colours.
+- W-OPT-3 Calendar (`calendar`): this month or this week (`calendar.view`), Monday or Sunday first (`calendar.week_start`), ISO week numbers on/off (`calendar.week_numbers`), today marked.
+- W-OPT-4 Stopwatch (`stopwatch`): start/stop/resume, lap and reset on the card, hundredths, the latest three laps with split and total. Not kept over a restart.
+- W-OPT-5 Sunrise and sunset (`sun`): for the location; sunrise, sunset, day length and its change since yesterday, a band of the day's light with a marker for now, and the golden (-4 to +6 degrees) and blue (-6 to -4 degrees) hours, each on/off (`sun.golden`, `sun.blue`). NOAA approximations, about a minute; polar day and night handled.
+- W-OPT-6 Moon phase (`moon`): the moon drawn in its phase (mirrored in the southern hemisphere), phase name, percent lit, age, and the next new and full moon. Mean synodic month, within about half a day.
+- W-OPT-7 Calculator (`calc`): four functions, percent, sign change and delete, pocket-calculator order.
 
 ---
 

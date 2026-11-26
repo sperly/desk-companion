@@ -5,6 +5,7 @@
 #include "console.h"
 #include "core_settings.h"
 #include "net.h"
+#include "location.h"
 #include "sd_config.h"
 #include "sdcard.h"
 #include "settings.h"
@@ -50,6 +51,7 @@ void app_main(void)
     }
 
     /* Data services run headless too; the cards show their data once the UI exists. */
+    location_start();
     ui_widgets_start();
 
     if (board_has_display()) {

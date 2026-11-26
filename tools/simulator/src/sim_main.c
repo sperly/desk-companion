@@ -25,6 +25,7 @@
 #include "esp_log.h"
 #include "lvgl.h"
 #include "net.h"
+#include "location.h"
 #include "sd_config.h"
 #include "sdcard.h"
 #include "sim_sdcard.h"
@@ -102,6 +103,7 @@ int main(int argc, char **argv)
     if (net_init() != ESP_OK) {
         ESP_LOGE(TAG, "network unavailable");
     }
+    location_start();
     ui_widgets_start();
 
     ui_bridge_start();

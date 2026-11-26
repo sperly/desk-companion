@@ -28,6 +28,7 @@
 #include "audio.h"
 #include "board.h"
 #include "core_settings.h"
+#include "location.h"
 #include "net.h"
 #include "sd_config.h"
 #include "sdcard.h"
@@ -486,6 +487,7 @@ esp_err_t desk_console_start(void)
     reg("theme", "List themes or switch the look of the UI", "[name]", cmd_theme);
     reg("uitest", "Show the display/touch hardware test screen", NULL, cmd_uitest);
     reg("sd", "uSD card status; mount, unmount, test (write and read a file), or import DESK.CFG settings", "[mount|unmount|test|import]", cmd_sd);
+    location_console();
     ui_widgets_console();           /* each widget built in adds its own commands */
     reg("loglevel", "Change log level of a tag (diagnostics)", "<tag|*> <level>", cmd_loglevel);
     reg("reboot", "Restart the device", NULL, cmd_reboot);

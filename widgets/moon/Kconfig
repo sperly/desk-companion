@@ -1,0 +1,6 @@
+config DESK_WIDGET_MOON
+    bool "Moon phase widget"
+    default y
+    help
+        The moon's phase and illumination, and the next new and full moon. Off
+        on the dashboard until switched on in Settings.

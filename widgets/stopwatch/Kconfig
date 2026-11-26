@@ -1,0 +1,5 @@
+config DESK_WIDGET_STOPWATCH
+    bool "Stopwatch widget"
+    default y
+    help
+        A stopwatch with lap times. Off on the dashboard until switched on in Settings.

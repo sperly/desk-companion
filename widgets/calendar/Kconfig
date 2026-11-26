@@ -1,0 +1,6 @@
+config DESK_WIDGET_CALENDAR
+    bool "Calendar widget"
+    default y
+    help
+        The current month or week, with week numbers and Monday or Sunday
+        first. Off on the dashboard until switched on in Settings.

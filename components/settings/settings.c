@@ -103,7 +103,7 @@ static const setting_def_t *find_def(const char *key, const settings_group_t **g
     for (size_t gi = 0; gi < s_group_count; gi++) {
         const settings_group_t *g = s_groups[gi];
         for (size_t i = 0; i < g->count; i++) {
-            if (strcmp(g->defs[i].key, key) == 0) {
+            if (strcmp(g->defs[i].key, key) == 0 || (g->defs[i].alias && strcmp(g->defs[i].alias, key) == 0)) {
                 if (group) {
                     *group = g;
                 }

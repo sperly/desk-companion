@@ -15,6 +15,10 @@
  *     };
  *     UI_WIDGET_REGISTER(s_widget)
  *
+ * Topics every widget gets: "theme" (const ui_theme_t *) after a theme switch, for
+ * widgets that keep styles of their own (fonts at other sizes, colours), and "time"
+ * (see ui_time()).
+ *
  * Card functions (create, update, tick) run on the LVGL task with the lock held and
  * must never block. A widget's own service task hands data to its card with
  * ui_lock() + ui_publish() + ui_unlock().
@@ -70,6 +74,15 @@ typedef struct ui_settings_page {
     void (*open)(void);
 } ui_settings_page_t;
 
+/**
+ * A Settings card that belongs to no widget: a core service's (the location). It comes
+ * before the widgets' cards. `name` is what ui_settings_page_open() takes.
+ */
+void ui_settings_page_add(const char *name, const ui_settings_page_t *page);
+#define UI_SETTINGS_PAGE_REGISTER(name_, page_) \
+    static void __attribute__((constructor)) ui_settings_page_register_##page_(void) \
+    { ui_settings_page_add(name_, &(page_)); }
+
 /* ----------------------------------------------------------------- Widget --- */
 
 typedef struct ui_widget {
@@ -79,6 +92,7 @@ typedef struct ui_widget {
     uint8_t     order;          /* place in Settings and in the default layout, low first */
     uint8_t     weight;         /* share of the page width next to other cards */
     uint16_t    min_w;          /* narrowest width that still looks right, px; limits what shares a page */
+    bool        default_off;    /* not in the default layout: switched on in Settings > Dashboard */
 
     /* Build the card once (ui_card_create() is the usual start) and show its "no data yet" state. */
     lv_obj_t *(*create)(lv_obj_t *parent);
@@ -110,6 +124,12 @@ int                ui_widget_find(const char *name);    /* index, -1 if not buil
 void ui_widgets_start(void);
 /** Register every widget's console commands. The core's console calls this. */
 void ui_widgets_console(void);
+
+/**
+ * Now, as widgets should show it: the system time, or the fixed time of the "time"
+ * topic while one is published (the simulator's screenshots). For clocks and dates.
+ */
+time_t ui_time(void);
 
 /** Send data to every widget's update(). With the LVGL lock held. */
 void ui_publish(const char *topic, const void *data);
@@ -223,7 +243,9 @@ lv_obj_t *ui_label_fill(lv_obj_t *parent, const lv_style_t *style, const char *t
 lv_obj_t *ui_icon(lv_obj_t *parent, const lv_style_t *style, bool weather, uint32_t codepoint);
 void      ui_icon_set(lv_obj_t *icon, uint32_t codepoint);
 void      ui_show(lv_obj_t *obj, bool on);
-/* Heading row: icon, caption, trailing small label (returned). caption_out gets the caption label. */
+/* Heading row: icon, caption, trailing small label (returned). caption_out gets the caption label.
+ * icon_cp: a Material icon (IC_*), a weather icon as WI_* | UI_ICON_WX, or 0 for none. */
+#define UI_ICON_WX 0x80000000u
 lv_obj_t *ui_card_header(lv_obj_t *card, uint32_t icon_cp, const char *caption, lv_obj_t **caption_out);
 
 /* Buttons and text for settings sheets. */

@@ -9,8 +9,9 @@
 #include "esp_log.h"
 #include "ui_internal.h"
 
-#define MAX_WIDGETS  16
-#define MAX_PREVIEWS 16
+#define MAX_WIDGETS  24
+#define MAX_PREVIEWS 32
+#define MAX_CORE_PAGES 4
 
 static const char *TAG = "ui_widget";
 
@@ -21,6 +22,11 @@ static struct {
     ui_preview_fn_t fn;
 } s_previews[MAX_PREVIEWS];
 static int s_preview_n;
+static struct {
+    const char *name;
+    const ui_settings_page_t *page;
+} s_core_pages[MAX_CORE_PAGES];
+static int s_core_page_n;
 
 /* ============================================================= Registry == */
 
@@ -81,8 +87,24 @@ void ui_widgets_console(void)
     }
 }
 
+static bool s_time_pinned;
+static time_t s_time_pin;
+
+time_t ui_time(void)
+{
+    return s_time_pinned ? s_time_pin : time(NULL);
+}
+
 void ui_publish(const char *topic, const void *data)
 {
+    if (strcmp(topic, "time") == 0) {
+        s_time_pinned = data != NULL;
+        if (data) {
+            struct tm tm = *(const struct tm *)data;
+            tm.tm_isdst = -1;
+            s_time_pin = mktime(&tm);
+        }
+    }
     for (int i = 0; i < s_count; i++) {
         if (s_widgets[i]->update) {
             s_widgets[i]->update(topic, data);
@@ -113,6 +135,32 @@ void ui_unlock(void)
     if (h->unlock) {
         h->unlock();
     }
+}
+
+/* ========================================================== Core pages == */
+
+void ui_settings_page_add(const char *name, const ui_settings_page_t *page)
+{
+    if (name && page && s_core_page_n < MAX_CORE_PAGES) {
+        s_core_pages[s_core_page_n].name = name;
+        s_core_pages[s_core_page_n++].page = page;
+    }
+}
+
+int ui_core_page_n(void)
+{
+    return s_core_page_n;
+}
+
+const ui_settings_page_t *ui_core_page_at(int idx, const char **name)
+{
+    if (idx < 0 || idx >= s_core_page_n) {
+        return NULL;
+    }
+    if (name) {
+        *name = s_core_pages[idx].name;
+    }
+    return s_core_pages[idx].page;
 }
 
 /* ============================================================= Previews == */
@@ -285,7 +333,11 @@ lv_obj_t *ui_card_header(lv_obj_t *card, uint32_t icon_cp, const char *caption, 
 {
     lv_obj_t *row = ui_row(card);
     lv_obj_set_style_pad_gap(row, 12, 0);
-    ui_icon(row, &g_st.icon_ui_s, false, icon_cp);
+    if (icon_cp & UI_ICON_WX) {
+        ui_icon(row, &g_st.icon_wx_s, true, icon_cp & ~UI_ICON_WX);
+    } else if (icon_cp) {
+        ui_icon(row, &g_st.icon_ui_s, false, icon_cp);
+    }
     lv_obj_t *cap = ui_label_fill(row, &g_st.heading, caption);
     if (caption_out) {
         *caption_out = cap;
