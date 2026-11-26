@@ -234,6 +234,18 @@ int sim_shots(const char *dir, const char *only_theme)
 
         ui_settings_open();
         shot(d, dir, theme, "settings");
+        if (t == 0) {
+            /* Swipe the row of cards to the left, starting on a button: it scrolls, no click. */
+            s_touch.x = 1500; s_touch.y = 410; s_touch.down = true;
+            run_ms(50);
+            touch_move(1000, 410, 500);
+            s_touch.down = false;
+            run_ms(800);
+            shot(d, dir, NULL, "settings_scrolled");
+            s_touch.x = 1800; s_touch.y = 300;
+            ui_close_sheets();
+            ui_settings_open();             /* ui_settings_open() leaves the scroll; reset it */
+        }
 
         /* Every settings sheet (core pages and widgets'), filled in by its preview. */
         for (int i = 0; i < ui_settings_page_count(); i++) {

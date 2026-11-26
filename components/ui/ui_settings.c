@@ -113,12 +113,14 @@ static lv_obj_t *big_symbol(lv_obj_t *parent, const char *text)
 }
 
 /* A card that is as tall as its content (the default card is 100 % of its parent). */
-/* A row that scrolls sideways with a finger, snapping to its cards. */
+/* A row that scrolls sideways with a finger. It must be clickable:
+ * LVGL starts a drag on the object the press lands on (the cards are not clickable),
+ * otherwise the press goes to the sheet behind and nothing scrolls. */
 static void scroll_row(lv_obj_t *row)
 {
-    lv_obj_add_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(row, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_scroll_dir(row, LV_DIR_HOR);
-    lv_obj_set_scroll_snap_x(row, LV_SCROLL_SNAP_START);
+    lv_obj_set_scroll_snap_x(row, LV_SCROLL_SNAP_NONE);     /* snapping parks the last card at the left */
     lv_obj_set_scrollbar_mode(row, LV_SCROLLBAR_MODE_ACTIVE);
     lv_obj_add_style(row, &g_st.divider, LV_PART_SCROLLBAR);
     lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLL_ELASTIC);
@@ -388,10 +390,10 @@ static void build_settings(lv_obj_t *s)
     lv_obj_t *row = ui_row(s);
     lv_obj_set_style_pad_gap(row, 16, 0);
     build_brightness_card(row);
+    build_dashboard_card(row);          /* first, so it stays in view without scrolling */
     for (int i = 0; i < s_page_n; i++) {
         build_page_card(row, i);
     }
-    build_dashboard_card(row);
 
     /* A grid, so the cards stretch to the tallest one in every theme. Up to CARDS_FIT
      * cards share the width; more get a fixed width and the row scrolls sideways. */
