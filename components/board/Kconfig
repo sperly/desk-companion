@@ -1,0 +1,98 @@
+menu "DeskCompanion Board"
+
+    menu "Display"
+        config DESK_DISPLAY_ENABLE
+            bool "Initialise the display"
+            default y
+            help
+                Disable to run headless without even probing the panel. Even when
+                enabled, a missing or failing display is not fatal: the firmware
+                logs the error and continues without a UI.
+
+        choice DESK_DISPLAY_ROTATION
+            prompt "Display rotation (panel is natively 480x1920 portrait)"
+            default DESK_DISPLAY_ROTATION_90
+            help
+                The panel is mounted sideways. Pick the rotation that gives a
+                1920x480 landscape UI the right way up.
+
+            config DESK_DISPLAY_ROTATION_90
+                bool "90 degrees (landscape)"
+            config DESK_DISPLAY_ROTATION_270
+                bool "270 degrees (landscape, flipped)"
+            config DESK_DISPLAY_ROTATION_0
+                bool "0 degrees (portrait, for bring-up only)"
+            config DESK_DISPLAY_ROTATION_180
+                bool "180 degrees (portrait flipped, for bring-up only)"
+        endchoice
+
+        config DESK_DISPLAY_ROTATION_DEG
+            int
+            default 90 if DESK_DISPLAY_ROTATION_90
+            default 270 if DESK_DISPLAY_ROTATION_270
+            default 0 if DESK_DISPLAY_ROTATION_0
+            default 180 if DESK_DISPLAY_ROTATION_180
+
+        config DESK_LCD_RST_GPIO
+            int "LCD reset GPIO (-1 if not connected)"
+            default -1
+    endmenu
+
+    menu "Backlight"
+        choice DESK_BACKLIGHT_MODE
+            prompt "Backlight control"
+            default DESK_BACKLIGHT_AUTO
+            help
+                The Waveshare 8.8-DSI-TOUCH-A is controlled over I2C (address 0x45,
+                register 0x96) in Waveshare's own BSP. The Guition board also routes
+                a PWM pin. AUTO probes the I2C device and drives the PWM pin as well,
+                whichever is actually present.
+
+            config DESK_BACKLIGHT_AUTO
+                bool "Auto (I2C 0x45 if present, plus PWM pin)"
+            config DESK_BACKLIGHT_I2C
+                bool "I2C only (Waveshare protocol)"
+            config DESK_BACKLIGHT_PWM
+                bool "PWM only"
+        endchoice
+
+        config DESK_BACKLIGHT_I2C_ADDR
+            hex "Backlight I2C address"
+            default 0x45
+
+        config DESK_BACKLIGHT_I2C_REG
+            hex "Backlight I2C brightness register"
+            default 0x96
+
+        config DESK_BACKLIGHT_PWM_GPIO
+            int "Backlight PWM GPIO (-1 to disable)"
+            default 23
+
+        config DESK_BACKLIGHT_PWM_FREQ_HZ
+            int "Backlight PWM frequency (Hz)"
+            default 5000
+    endmenu
+
+    menu "Touch / I2C"
+        config DESK_I2C_SDA_GPIO
+            int "I2C SDA GPIO"
+            default 7
+
+        config DESK_I2C_SCL_GPIO
+            int "I2C SCL GPIO"
+            default 8
+
+        config DESK_I2C_FREQ_HZ
+            int "I2C frequency (Hz)"
+            default 400000
+
+        config DESK_TOUCH_RST_GPIO
+            int "Touch reset GPIO (-1 if not connected)"
+            default 22
+
+        config DESK_TOUCH_INT_GPIO
+            int "Touch interrupt GPIO (-1 if not connected)"
+            default 21
+    endmenu
+
+endmenu

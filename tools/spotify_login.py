@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""
+Get a Spotify refresh token for the DeskCompanion, once, on a PC.
+
+Uses the Authorization Code flow with PKCE, so there is no client secret anywhere.
+The device only stores the Client ID and the refresh token it gets from this script.
+
+    python3 tools/spotify_login.py <client_id>
+
+Before running: create an app at https://developer.spotify.com/dashboard, add the
+redirect URI http://127.0.0.1:8888/callback to it, and note the Client ID.
+Only the Python standard library is used.
+"""
+
+import base64
+import hashlib
+import http.server
+import json
+import os
+import secrets
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+import webbrowser
+
+HOST = "127.0.0.1"
+PORT = 8888
+REDIRECT_URI = f"http://{HOST}:{PORT}/callback"
+SCOPES = "user-read-playback-state user-modify-playback-state"
+AUTHORIZE_URL = "https://accounts.spotify.com/authorize"
+TOKEN_URL = "https://accounts.spotify.com/api/token"
+
+
+def b64url(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def make_pkce() -> tuple[str, str]:
+    verifier = b64url(secrets.token_bytes(64))          # 86 characters, within the 43-128 limit
+    challenge = b64url(hashlib.sha256(verifier.encode("ascii")).digest())
+    return verifier, challenge
+
+
+class CallbackHandler(http.server.BaseHTTPRequestHandler):
+    result: dict = {}
+
+    def do_GET(self):  # noqa: N802 (http.server naming)
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path != "/callback":
+            self.send_response(404)
+            self.end_headers()
+            return
+        query = {k: v[0] for k, v in urllib.parse.parse_qs(parsed.query).items()}
+        CallbackHandler.result = query
+        body = ("<html><body style='font-family:sans-serif'>"
+                + ("<h2>Spotify login complete.</h2><p>You can close this tab and return to the terminal.</p>"
+                   if "code" in query else
+                   f"<h2>Spotify login failed</h2><p>{urllib.parse.quote(query.get('error', 'unknown error'))}</p>")
+                + "</body></html>").encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):  # keep the terminal quiet
+        pass
+
+
+def wait_for_callback(expected_state: str) -> str:
+    server = http.server.HTTPServer((HOST, PORT), CallbackHandler)
+    server.timeout = 300
+    try:
+        server.handle_request()                 # one request is enough
+    finally:
+        server.server_close()
+    query = CallbackHandler.result
+    if not query:
+        sys.exit("No response from Spotify within 5 minutes.")
+    if query.get("state") != expected_state:
+        sys.exit("State mismatch: the callback did not come from this login. Try again.")
+    if "error" in query:
+        sys.exit(f"Spotify refused the login: {query['error']}")
+    return query["code"]
+
+
+def exchange_code(client_id: str, code: str, verifier: str) -> dict:
+    data = urllib.parse.urlencode({
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": REDIRECT_URI,
+        "client_id": client_id,
+        "code_verifier": verifier,
+    }).encode("ascii")
+    req = urllib.request.Request(TOKEN_URL, data=data, headers={
+        "Content-Type": "application/x-www-form-urlencoded",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return json.load(resp)
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")
+        sys.exit(f"Token request failed (HTTP {e.code}): {detail}")
+
+
+def main() -> None:
+    client_id = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("SPOTIFY_CLIENT_ID", "")
+    if not client_id:
+        client_id = input("Spotify Client ID: ").strip()
+    if not client_id:
+        sys.exit("A Client ID is needed (create the app at developer.spotify.com/dashboard).")
+
+    verifier, challenge = make_pkce()
+    state = secrets.token_urlsafe(16)
+    url = AUTHORIZE_URL + "?" + urllib.parse.urlencode({
+        "client_id": client_id,
+        "response_type": "code",
+        "redirect_uri": REDIRECT_URI,
+        "scope": SCOPES,
+        "state": state,
+        "code_challenge_method": "S256",
+        "code_challenge": challenge,
+    })
+
+    print(f"Redirect URI in the Spotify app must be exactly: {REDIRECT_URI}")
+    print("Opening the Spotify login in your browser. If nothing opens, use this link:")
+    print(url, "\n")
+    webbrowser.open(url)
+    print(f"Waiting for the login on {REDIRECT_URI} ...")
+
+    code = wait_for_callback(state)
+    tokens = exchange_code(client_id, code, verifier)
+    refresh = tokens.get("refresh_token")
+    if not refresh:
+        sys.exit("Spotify did not return a refresh token; check the scopes and try again.")
+
+    print("\nLogin OK. Set these in the device console (serial):\n")
+    print(f"  set spotify.client_id {client_id}")
+    print(f"  set spotify.refresh_token {refresh}")
+    print("\nThen run 'spotify refresh' on the device. The refresh token is a secret: do not share it.")
+
+
+if __name__ == "__main__":
+    main()

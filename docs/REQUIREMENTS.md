@@ -1,0 +1,261 @@
+# DeskCompanion - Requirements
+
+Always-on desk companion: a wide landscape dashboard showing mail, music, weather, news and a flip clock,
+running on an ESP32-P4 board with a DSI touch display.
+
+Status legend: **Decided** = confirmed by the owner, **Verified** = checked on hardware or in vendor sources,
+**Assumed** = taken from reference code/docs, not yet confirmed on this board, **Open** = needs a decision.
+
+---
+
+## 1. Goals and scope
+
+| ID | Requirement |
+|----|-------------|
+| G-1 | Show glanceable widgets on one device: Gmail unread, Spotify now playing (with controls), weather, news headlines, flip clock/date. Further widgets may follow. |
+| G-2 | Prototype first, polish later. Single-user, personal use. |
+| G-3 | Every user-visible behaviour is configurable from an on-device settings screen ("everything"). |
+| G-4 | The device is always powered and never sleeps. |
+| G-5 | The UI language is English. |
+| G-6 | The data and communication parts must run **without the display attached** (headless), so they can be developed and tested independently. |
+
+Out of scope for now: microphone/voice input, music playback, a companion backend server, Ethernet, evening/scheduled
+dimming (see D-2).
+
+---
+
+## 2. Hardware
+
+### 2.1 Board - Guition JC-ESP32P4-M3-DEV (Verified / Assumed)
+
+- ESP32-P4, dual core RISC-V, **chip revision v1.3** (Verified with `esptool chip-id`), 32 MB PSRAM (Verified, boot log), 16 MB flash (Verified).
+- ESP32-C6 co-processor for Wi-Fi 6 and BLE 5 (vendor spec). Wi-Fi only; no wired network.
+- SD card slot (SDIO 3.0), available for graphics and caches (Decided).
+- 5 V supply, always on (Decided).
+- Audio: ES8311 codec expected. An I2C device answers at 0x18 on the shared bus (Verified), which matches the ES8311 default address.
+
+### 2.2 Display - Waveshare 8.8-DSI-TOUCH-A
+
+- 8.8" IPS, native **480 x 1920 portrait**, 2-lane MIPI-DSI, 10-point capacitive touch (vendor).
+- Display IC **OTA7290B**, touch IC **GT9271** (GT911 protocol) (vendor wiki).
+- Mounted **sideways**: the UI is a **1920 x 480 landscape** surface, rotated in software (default 90 degrees, 270 selectable) (Decided).
+- Display attached: **not yet** (the owner has not connected it). Firmware must cope with that (see G-6, R-HDL).
+
+### 2.3 Pin map
+
+| Function | Pins | Source |
+|----------|------|--------|
+| I2C (touch, codec, backlight) | SDA GPIO7, SCL GPIO8 | Decided / Verified (scan finds 0x18) |
+| Touch | INT GPIO21, RST GPIO22 (RST may be shared with panel reset) | Decided |
+| Backlight | PWM GPIO23; alternative Waveshare I2C controller 0x45, register 0x96 | Decided / Assumed |
+| Display | DSI data 0/1 and clock lanes | Decided |
+| Audio (ES8311) | I2S MCLK 13, SCLK 12, LRCK 10, DOUT 9, DIN 48, power-amp enable 11 | Assumed (Espressif EV-board BSP used by Guition demos) |
+| C6 link (ESP-Hosted, SDIO slot 1) | CMD 19, CLK 18, D0-D3 14-17, C6 reset 54 | Assumed (demo defaults) |
+| SD card (SDMMC slot 0) | D0-D3 39-42, CMD 44, CLK 43 | Pins verified on the Guition schematic (SD_DATA0-3, SD_CLK, SD_CMD). IO power from on-chip LDO 4: from the Waveshare P4-Nano BSP, not yet verified on this board |
+
+All "Assumed" pins must be checked against the Guition schematic (the PDF in the vendor repo is image-only).
+
+---
+
+## 3. Software platform
+
+| ID | Requirement | Status |
+|----|-------------|--------|
+| S-1 | Language C (C/C++ capable), framework ESP-IDF **v6.1.1** (`/home/erli/.espressif/v6.1.1/esp-idf`, Python env `idf6.1_py3.14_env`). | Decided |
+| S-2 | UI with LVGL 9.6 through `espressif/esp_lvgl_adapter` 0.8.0, partial rendering with triple buffering and software rotation. | Decided |
+| S-3 | Panel driver `waveshare/esp_lcd_ota7290b` 2.0.0, touch via `esp_lcd_touch_gt911`. | Decided |
+| S-4 | Build for ESP32-P4 revisions **below v3.0** (`CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y`); the chip is v1.3. | Verified |
+| S-5 | Flash layout (16 MB): NVS 64 KB, otadata, phy_init, two OTA app slots of 4 MB, ~8 MB `storage` (LittleFS) for assets, caches and C6 firmware images. | Decided |
+| S-6 | PSRAM at 200 MHz, XIP from PSRAM, CPU 360 MHz. | Verified |
+| S-7 | Settings persisted in NVS; secrets (tokens, passwords) never logged. Flash encryption is optional later. | Decided |
+| S-8 | uSD card on SDMMC slot 0, 4-bit, mounted as FAT at `/sdcard`. Album art cache in `/sdcard/art`, capped at 64 MB (oldest files removed). A missing card is not an error. Console: `sd` (status), `sd mount`, `sd unmount`, `sd test`. | Implemented; card not yet tested on hardware |
+
+---
+
+## 4. Functional requirements - widgets
+
+### 4.1 Flip clock and date (W-CLK)
+
+- W-CLK-1: Split-flap / card-flip animation for the digits. (Decided)
+- W-CLK-2: Date shown with the clock.
+- W-CLK-3: 12/24 h, seconds on/off, date format and timezone are settings. Default timezone Europe/Stockholm. (Decided)
+- W-CLK-4: Time from SNTP after Wi-Fi is up.
+
+### 4.2 Gmail unread (W-MAIL)
+
+- W-MAIL-1: Personal Gmail account, unread messages in the **Inbox** only. (Decided)
+- W-MAIL-2: List of the latest N unread messages, showing sender and subject. **N default 5, configurable.** (Decided)
+- W-MAIL-3: Refresh interval configurable, **1-59 minutes**. (Decided)
+- W-MAIL-4: Read-only; opening or replying to mail is out of scope.
+- W-MAIL-5: **Authentication: IMAP over TLS (`imap.gmail.com:993`) with a Google app password.** (Decided; replaces the OAuth idea. Google's device-code flow does not allow Gmail scopes, and OAuth refresh tokens of apps in "Testing" status expire after about 7 days.) Requires 2-step verification on the Google account; the app password never expires until revoked. Entered on the device (settings `mail.user`, `mail.pass`; spaces in the password are ignored).
+- W-MAIL-6: Backend built. The inbox is opened read-only (EXAMINE) and only headers are fetched, so nothing is marked as read and no message bodies are downloaded. Sender and subject are decoded (RFC 2047, UTF-8 and ISO-8859-1), so Swedish characters work. A rejected login is not retried automatically (avoids account lockout); the state `authentication failed` is shown until a mail setting changes. Console: `mail`, `mail refresh`. Settings: `mail.user`, `mail.pass`, `mail.count` (1-10), `mail.refresh_min` (1-59). Parsing verified offline with Gmail-style responses; the TLS connection and login rejection verified on the device. **Still to verify with a real account.**
+- W-MAIL-7: A new unread message triggers the **mail notification sound** (see 4.6).
+
+### 4.3 Spotify (W-SPOT)
+
+- W-SPOT-1: Now playing: track, artist, album art. Album art is cached on the SD card. (Decided)
+- W-SPOT-2: Controls: play/pause, next, previous. Volume, seek, shuffle and repeat are **not** wanted. (Decided)
+- W-SPOT-3: Play queue shown **read-only**. (Decided)
+- W-SPOT-4: Poll interval configurable, **1-599 seconds**. (Decided)
+- W-SPOT-5: Owner has Spotify Premium and will register a developer app. Current Spotify developer rules must be checked before relying on the API.
+- W-SPOT-6: Spotify has no device-code flow: the refresh token is generated once on a PC (Authorization Code with PKCE) and entered on the device. (Decided approach)
+
+**Implementation (`components/spotify`, `tools/spotify_login.py`):**
+
+- Native ESP-IDF module. It refreshes access tokens with the refresh token grant and saves a rotated refresh token. No client secret is stored on the device.
+- Reads `me/player` (now playing) and `me/player/queue` (read-only queue). Play/pause uses `me/player/play` or `me/player/pause`, next and previous use `me/player/next` and `me/player/previous`.
+- Cover art: the image closest to 300 px is decoded to RGB565 in PSRAM and cached on the SD card in `/sdcard/art`, keyed by URL. The UI scales it to 280 px.
+- Settings: `spotify.client_id`, `spotify.refresh_token` (secret, masked), `spotify.poll_s` (1-599, default 5).
+- Console: `spotify` (status), `spotify refresh`, `spotify playpause`, `spotify next`, `spotify prev`.
+- Simulator: `tools/simulator/src/spotify_sim.c` shows the "not set up" state. The rest of the card is the real UI.
+- Status: built and flashed. Verified on hardware: unconfigured state, and a fake login gives the "login expired" message from a real token request. Not yet verified with a real account (needs the developer app and the login helper).
+- Spotify Developer Terms: the Web API is used for personal playback control. Album art is shown with the track it belongs to. Spotify attribution (logo or link) is not on the device screen yet and must be added before any wider release.
+- Development Mode (since the 2026 changes): Premium is required, one Client ID, at most five users per app, and some endpoints are restricted. Player endpoints are still available.
+
+### 4.4 Weather (W-WX)
+
+- W-WX-1: Current conditions plus a **3-day forecast**. (Decided)
+- W-WX-2: Provider Open-Meteo (no API key). Location(s), units and refresh interval are settings. (Decided)
+- W-WX-4: **Location picker backend (built, verified).** Open-Meteo has no "list all places in a country" endpoint, so the picker is a type-ahead search: `weather_search(text)` (2+ characters, up to 10 candidates with region, country, coordinates and population) limited to the country in `weather.country` (default `SE`, empty = worldwide). `weather_select(place)` stores the exact position (`weather.coords`) together with a label (`weather.location`), so places that share a name are not mixed up. Setting `weather.location` by hand (or `unset`) falls back to a plain name lookup. Console: `weather search <text>`, `weather pick <n>`. The settings screen will call the same API with the on-screen keyboard (UTF-8, so å/ä/ö can be typed; the serial console cannot send them). Search ignores accents (`Malmo` finds Malmö); local spellings that differ more, such as `Goteborg` for Göteborg, are not matched, but the English name `Gothenburg` is.
+- W-WX-3: Backend built and verified on hardware (headless). The location is a city name resolved with the Open-Meteo geocoding API (cached until the name changes). The data holds current temperature, feels-like, wind, weather code and day/night, plus 4 daily entries (today + 3) with min/max, weather code and rain probability. Settings: `weather.location`, `weather.units` (metric: degC and m/s, imperial: degF and mph), `weather.refresh_min` (5-240). Changing a setting refetches immediately; failures retry with backoff (30 s up to 10 min).
+
+### 4.5 News (W-NEWS)
+
+- W-NEWS-1: RSS/Atom feeds, configurable list, **headlines only**. (Decided)
+- W-NEWS-2: Number of feeds, headlines per feed and refresh interval are settings.
+- W-NEWS-3: Pre-set default feed (Sweden, Swedish): `https://news.google.com/rss?hl=sv&gl=SE&ceid=SE:sv`. (Decided)
+- W-NEWS-4: Backend built and verified on hardware (headless) with Google News SE, BBC and SVT feeds. RSS 2.0 and Atom; titles, publisher (`<source>`) and publication date. Up to 8 feeds in `news.feeds` (space-separated), `news.count` headlines per feed (1-20), merged newest first, duplicates removed, 30 kept. One unreachable feed does not affect the others. Setting `news.refresh_min` (1-240).
+
+### 4.6 Mail notification sound (W-SND)
+
+- W-SND-1: Audio output through the on-board ES8311 codec (I2S + I2C control, power-amp enable pin). The code must fail gracefully when no codec or speaker is present. (Decided)
+- W-SND-2: A sound is played when new unread mail arrives. (Decided)
+- W-SND-3: **Sound selection and volume are configurable in settings.** (Decided)
+- W-SND-4: Sounds are generated or embedded in firmware (no files required); a "test sound" action exists in settings and on the serial console.
+- W-SND-5: Notification sound may be disabled and respects a volume of 0.
+- W-SND-6: Works headless; no display needed to hear it.
+
+---
+
+## 5. UI and navigation
+
+| ID | Requirement | Status |
+|----|-------------|--------|
+| U-1 | Landscape 1920 x 480 layout, widgets as horizontal cards. | Decided |
+| U-2 | **Configurable number of pages** with **configurable widget order** (which widget on which page, and order). | Decided |
+| U-3 | Page indicator dots. Pages switch by swiping left/right (implemented, **untested on the real touch panel**). Tap on dots and auto-rotate are not decided. | Open |
+| U-4 | Fully touch-driven settings with on-screen keyboard. | Partly implemented: settings sheet (gear button) with theme, brightness and weather place; place picker with on-screen keyboard (å ä ö). Mail, Wi-Fi and time settings are still console-only. Not yet tested on the panel. |
+| U-5 | A single backlight level, set in settings. | Decided |
+
+---
+
+### 5.1 Themes (U-T)
+
+| ID | Requirement | Status |
+|----|-------------|--------|
+| U-T1 | The user can select a theme that changes the look of every widget (colours, fonts, shapes, card style). Switching is live, no reboot. | Implemented (engine), selection by touch in the settings sheet, console `theme <name>`, or setting `ui.theme` |
+| U-T2 | Themes are data: a const table in `components/ui/ui_theme.c`. All widgets use shared `lv_style_t`s that `ui_theme_apply()` rewrites in place, so adding a theme means adding one table row. | Implemented |
+| U-T3 | Themes: Midnight (dark blue), Daylight (light, dark flaps), Amber (monospace, departure-board style, low glare for the evening), Aurora (violet gradient, glass cards), Paper (flat, high contrast), Clockwork (steampunk: brass and leather, serif type, rounded rivet-edged cards), Matrix (green phosphor on black, monospace, sharp edges). | Implemented, awaiting design feedback |
+| U-T4 | Text uses Noto Sans / Noto Sans Mono / Noto Serif (SIL OFL) so Swedish characters render; icons use Material Icons (Apache 2.0) and Weather Icons (SIL OFL). Fonts are TrueType files embedded in flash and rendered by LVGL Tiny TTF. Licences: `components/ui/fonts/LICENSES.md`. | Implemented |
+| U-T5 | The design can be reviewed without hardware: `make -C tools/preview shots` renders every theme and page to `tools/preview/out/*.png` with mock data, using the same UI code as the firmware. | Implemented |
+| U-T6 | The full app runs on a PC: `make -C tools/simulator run` starts the real UI and the real data modules (weather, news, mail, settings) in an SDL window at the device size (1920 x 480), with mouse input as touch. It uses the internet and stores settings in `tools/simulator/sim_nvs.txt`. Audio is printed, not played. | Implemented, first run verified (live weather, settings sheet opens on click) |
+
+**Layout (1920 x 480):** 20 px margins and gaps, card area 1880 x 398, a 62 px bottom strip with the Wi-Fi indicator and page dots. Page 1: clock, weather, mail. Page 2: Spotify, news. The page layout is currently a static table (`PAGE_LAYOUT` in `ui.c`) and becomes a setting for U-2.
+
+**Not yet verified on hardware:** display output and colours, touch, swipe gestures, rendering speed with the flex layouts and TrueType fonts, LVGL task stack headroom (raised to 20 KB, draw thread 16 KB), font cache size (96 entries, all themes together need about 60).
+
+## 6. Settings
+
+All settings are editable on the device and survive reboots.
+
+Implementation: every setting is one row in a registry (`components/settings`) with a dotted key, a type
+(text, integer, on/off, choice), an allowed range and a help text. The same registry backs the serial console
+(`list`, `get`, `set`, `unset`) and will back the on-screen settings screen, so a new setting is one struct field
+plus one table row. Values are validated, stored in NVS and announced to listeners (for example `wifi.*` reconnects
+Wi-Fi, `display.brightness` updates the backlight). Current keys: `wifi.ssid`, `wifi.pass`, `time.tz`, `time.ntp`,
+`display.brightness`, `sound.mail.enabled`, `sound.mail.id`, `sound.mail.volume`.
+
+| Group | Settings |
+|-------|----------|
+| Network | Wi-Fi SSID and password, timezone, NTP server |
+| Display | Backlight level, rotation (90/270), language is fixed English |
+| Pages | Number of pages, widget order per page |
+| Clock | 12/24 h, seconds, date format |
+| Gmail | Account credentials/tokens, number of messages (default 5), refresh 1-59 min |
+| Spotify | Client ID, refresh token, poll interval 1-599 s |
+| Weather | Location(s), units, refresh interval |
+| News | Feed list (default Google News SE), headlines per feed, refresh interval |
+| Sound | Mail notification on/off, sound choice, volume, test button |
+| System | Firmware versions (P4 and C6), OTA actions, reboot, factory reset |
+
+Future: evening / scheduled dimming (D-2).
+
+---
+
+## 7. Connectivity and updates
+
+| ID | Requirement | Status |
+|----|-------------|--------|
+| N-1 | Wi-Fi only, through the ESP32-C6 using `esp_wifi_remote` + `esp_hosted` over SDIO. | Decided |
+| N-2 | All HTTPS APIs are called directly from the device; there is no backend server. | Decided |
+| N-3 | The C6 firmware can be updated from the P4 over the ESP-Hosted OTA RPC (begin, write, end, activate), from HTTPS or the `storage` partition. | Decided |
+| N-4 | At boot, log the C6 firmware version and check it supports the OTA RPC. **Verified: the pre-flashed C6 runs ESP-Hosted 2.12.9** and links with the host library 3.1.0 (the boot log notes a major-version mismatch, but Wi-Fi bring-up works). The OTA RPC with the activate step (needs 2.6.0 or newer) is therefore available. | Verified |
+| N-5 | P4 firmware updates over HTTPS using the two OTA app slots. | Decided |
+| N-6 | Wi-Fi reconnects automatically. API failures never block the UI; widgets show stale data with an age indicator. | Decided |
+
+---
+
+## 8. Headless operation (R-HDL)
+
+| ID | Requirement |
+|----|-------------|
+| R-HDL-1 | A missing or failing display must **not** abort boot. The board code logs the error and the rest of the firmware continues. (Currently the firmware reboots in a loop without the panel: to fix.) |
+| R-HDL-2 | Wi-Fi, SNTP, data fetching, settings and audio all run with no display. |
+| R-HDL-3 | Without a display, configuration and testing use a **USB serial console** with commands to set Wi-Fi, volume, sound, trigger a test notification, show status and C6 version. |
+| R-HDL-4 | The UI layer is a consumer of the data layer, not a dependency of it. |
+
+---
+
+## 9. Non-functional requirements
+
+- Reliability: runs for weeks without a reboot; watchdog enabled; heap and PSRAM use logged.
+- Performance: smooth flip animation on the rotated 1920 x 480 surface; avoid tearing (triple-buffered partial refresh).
+- Security: credentials stored in NVS; HTTPS with certificate validation; no secrets in logs or the repository.
+- Maintainability: component-per-concern (`board`, `settings`, `audio`, `net`, widgets); ESP-IDF 6.1.1 and locked component versions via `dependencies.lock`.
+
+---
+
+## 10. Deferred / future
+
+- D-1 Home Assistant or other extra widgets ("etc.").
+- D-2 Evening mode and scheduled dimming (times and levels).
+- D-3 Optional setup web page or BLE provisioning for credentials.
+- D-4 Flash encryption for stored tokens.
+- D-5 Hardware-accelerated image decoding for album art.
+
+---
+
+## 11. Milestones
+
+| # | Content | State |
+|---|---------|-------|
+| M1 | Project scaffold, board bring-up: display, touch, backlight, LVGL, test screen | Built and flashed. Display not connected yet, so panel and touch untested. |
+| M2 | Headless core: non-fatal display, settings (NVS), serial console, Wi-Fi via C6, C6 firmware version check, SNTP, ES8311 audio + notification sound | Built and flashed. Verified on hardware: headless boot, C6 link, ES8311 init, console. Wi-Fi connects through the C6 and the clock syncs over SNTP (verified on the guest network). Still to verify: audible output. Shared HTTPS client (`webclient`, Mozilla CA bundle) and `net_wait_ready()` (Wi-Fi and clock) are in place for all data modules. |
+| M3 | Flip clock, page/widget framework, settings screens (the PC simulator, `tools/simulator`, runs the real UI) | Theme engine, widget cards, page framework and PC preview built; firmware builds. Needs the display to verify. Settings screens, flip animation and page configuration remain. |
+| M4 | Weather, News widgets | Backends done and verified on hardware (data, settings, refetch on change, error handling). Widget UI follows M3. |
+| M5 | Gmail widget + notification | Backend built (IMAP + app password, new-mail sound). Needs a test with a real account; widget UI follows M3. |
+| M6 | Spotify widget | Module, card, controls, art cache and PC login helper built and flashed. Needs a Spotify developer app and a login to verify with a real account. |
+| M7 | C6 and P4 OTA, polish, everything-configurable pass | Planned |
+
+---
+
+## 12. Open items
+
+1. Connect the display and verify panel ID read, touch address (0x5D or 0x14), backlight path (PWM vs I2C 0x45) and rotation direction.
+2. Verify the audio pin map and ES8311 against the Guition schematic; confirm a speaker is attached.
+3. ~~Check the C6 firmware version~~ Done: 2.12.9, OTA RPC supported. Remaining: try an actual C6 OTA.
+4. ~~Gmail scopes~~ Decided: IMAP with app password. Open: "unread" currently counts every unread message in the Inbox, including the Promotions/Social tabs; decide whether to restrict to the Primary tab.
+5. Check current Spotify developer-app requirements.
+6. Decide the page-switching gesture (U-3).
+7. Confirm the news default URL (W-NEWS-3).
+8. Define the future evening-mode schedule (D-2).

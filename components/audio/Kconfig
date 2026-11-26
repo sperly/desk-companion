@@ -1,0 +1,34 @@
+menu "DeskCompanion Audio"
+
+    config DESK_AUDIO_I2S_MCLK_GPIO
+        int "I2S MCLK GPIO"
+        default 13
+
+    config DESK_AUDIO_I2S_SCLK_GPIO
+        int "I2S bit clock (SCLK/BCLK) GPIO"
+        default 12
+
+    config DESK_AUDIO_I2S_LRCK_GPIO
+        int "I2S word select (LRCK) GPIO"
+        default 10
+
+    config DESK_AUDIO_I2S_DOUT_GPIO
+        int "I2S data out (to codec DAC) GPIO"
+        default 9
+
+    config DESK_AUDIO_I2S_DIN_GPIO
+        int "I2S data in (from codec ADC) GPIO, -1 = unused"
+        default -1
+
+    config DESK_AUDIO_PA_GPIO
+        int "Power amplifier enable GPIO, -1 = none"
+        default 11
+        help
+            Pins follow the Espressif ESP32-P4 Function EV board BSP used by the
+            Guition demos. Verify against the Guition schematic.
+
+    config DESK_AUDIO_SAMPLE_RATE
+        int "Playback sample rate (Hz)"
+        default 16000
+
+endmenu
