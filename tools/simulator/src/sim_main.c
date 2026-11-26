@@ -13,6 +13,7 @@
 
 #include "audio.h"
 #include "board.h"
+#include "spotify.h"
 #include "lvgl/drivers/sdl/lv_sdl_mouse.h"
 #include "lvgl/drivers/sdl/lv_sdl_window.h"
 #include "esp_err.h"
@@ -72,6 +73,9 @@ int main(void)
     }
     if (mail_init() != ESP_OK) {
         ESP_LOGE(TAG, "mail module failed to start");
+    }
+    if (spotify_init() != ESP_OK) {
+        ESP_LOGE(TAG, "spotify module failed to start");
     }
 
     ui_bridge_start();

@@ -5,13 +5,15 @@ Get a Spotify refresh token for the DeskCompanion, once, on a PC.
 Uses the Authorization Code flow with PKCE, so there is no client secret anywhere.
 The device only stores the Client ID and the refresh token it gets from this script.
 
-    python3 tools/spotify_login.py <client_id>
+    python3 tools/spotify_login.py <client_id>            # prints the device console commands
+    python3 tools/spotify_login.py <client_id> --sim      # writes the simulator settings
 
 Before running: create an app at https://developer.spotify.com/dashboard, add the
 redirect URI http://127.0.0.1:8888/callback to it, and note the Client ID.
 Only the Python standard library is used.
 """
 
+import argparse
 import base64
 import hashlib
 import http.server
@@ -23,6 +25,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
+
+SIM_NVS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "simulator", "sim_nvs.txt")
+SIM_NAMESPACE = "desk"                       # the namespace the device settings use
 
 HOST = "127.0.0.1"
 PORT = 8888
@@ -104,8 +109,33 @@ def exchange_code(client_id: str, code: str, verifier: str) -> dict:
         sys.exit(f"Token request failed (HTTP {e.code}): {detail}")
 
 
+def write_sim_nvs(client_id: str, refresh: str) -> None:
+    """Store the two settings in the simulator's NVS file (one 's' entry per key, NUL-terminated hex)."""
+    values = {"spotify_client": client_id, "spotify_token": refresh}
+    lines = []
+    if os.path.exists(SIM_NVS):
+        with open(SIM_NVS) as f:
+            lines = f.read().splitlines()
+    kept = []
+    for line in lines:
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] == SIM_NAMESPACE and parts[1] in values:
+            continue                                   # replace the old value
+        kept.append(line)
+    for key, value in values.items():
+        kept.append(f"{SIM_NAMESPACE} {key} s {(value + chr(0)).encode('ascii').hex()}")
+    with open(SIM_NVS, "w") as f:
+        f.write("\n".join(kept) + "\n")
+    print(f"Saved to {SIM_NVS}. Restart the simulator to load them.")
+
+
 def main() -> None:
-    client_id = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("SPOTIFY_CLIENT_ID", "")
+    parser = argparse.ArgumentParser(description="Get a Spotify refresh token (PKCE) for DeskCompanion.")
+    parser.add_argument("client_id", nargs="?", default="", help="Spotify app Client ID")
+    parser.add_argument("--sim", action="store_true", help="store the settings for the PC simulator")
+    args = parser.parse_args()
+
+    client_id = args.client_id or os.environ.get("SPOTIFY_CLIENT_ID", "")
     if not client_id:
         client_id = input("Spotify Client ID: ").strip()
     if not client_id:
@@ -134,6 +164,11 @@ def main() -> None:
     refresh = tokens.get("refresh_token")
     if not refresh:
         sys.exit("Spotify did not return a refresh token; check the scopes and try again.")
+
+    if args.sim:
+        write_sim_nvs(client_id, refresh)
+        print("Now run: make -C tools/simulator run")
+        return
 
     print("\nLogin OK. Set these in the device console (serial):\n")
     print(f"  set spotify.client_id {client_id}")

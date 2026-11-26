@@ -12,11 +12,11 @@ COMP  := $(ROOT)/components
 LVGL  := $(ROOT)/managed_components/lvgl__lvgl
 SIM   := $(abspath .)
 BUILD := $(SIM)/build
-PKGS  := sdl2 libcurl libcjson openssl
+PKGS  := sdl2 libcurl libcjson openssl libjpeg
 
 INCS  := -I$(BUILD) -I$(SIM)/include -I$(LVGL) -I$(LVGL)/include -I$(LVGL)/src \
          -I$(COMP)/settings/include -I$(COMP)/net/include -I$(COMP)/weather/include \
-         -I$(COMP)/news/include -I$(COMP)/mail/include -I$(COMP)/spotify/include -I$(COMP)/webclient/include \
+         -I$(COMP)/news/include -I$(COMP)/mail/include -I$(COMP)/spotify/include -I$(COMP)/sdcard/include -I$(COMP)/webclient/include \
          -I$(COMP)/board/include -I$(COMP)/audio/include -I$(COMP)/desk_events/include \
          -I$(COMP)/ui/include -I$(COMP)/ui -I$(ROOT)/main
 CFLAGS := -O1 -g -std=gnu11 -Wall -Wno-unused-parameter -Wno-missing-field-initializers -Wno-deprecated-declarations \
@@ -27,7 +27,7 @@ LDLIBS := $(shell pkg-config --libs $(PKGS)) -lm -lpthread
 SHIM  := $(wildcard $(SIM)/src/*.c)
 REAL  := $(COMP)/settings/settings.c $(COMP)/weather/weather.c $(COMP)/weather/weather_text.c \
          $(COMP)/news/news.c $(COMP)/mail/mail.c $(COMP)/desk_events/desk_events.c \
-         $(wildcard $(COMP)/ui/*.c) $(ROOT)/main/ui_bridge.c
+         $(COMP)/spotify/spotify.c $(wildcard $(COMP)/ui/*.c) $(ROOT)/main/ui_bridge.c
 LVSRC := $(shell find $(LVGL)/src -name '*.c' -not -path '*/drivers/*' -not -path '*/test/*') \
          $(wildcard $(LVGL)/src/drivers/sdl/*.c)
 

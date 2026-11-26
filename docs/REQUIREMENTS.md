@@ -103,11 +103,12 @@ All "Assumed" pins must be checked against the Guition schematic (the PDF in the
 **Implementation (`components/spotify`, `tools/spotify_login.py`):**
 
 - Native ESP-IDF module. It refreshes access tokens with the refresh token grant and saves a rotated refresh token. No client secret is stored on the device.
-- Reads `me/player` (now playing) and `me/player/queue` (read-only queue). Play/pause uses `me/player/play` or `me/player/pause`, next and previous use `me/player/next` and `me/player/previous`.
+- Reads `me/player` (now playing) every poll. The queue (`me/player/queue`, read-only) is read when the track changes or every 30 s, because it lists every track with its metadata. Its response limit is 512 KB; player and control responses use 64 KB. Play/pause uses `me/player/play` or `me/player/pause`, next and previous use `me/player/next` and `me/player/previous`.
 - Cover art: the image closest to 300 px is decoded to RGB565 in PSRAM and cached on the SD card in `/sdcard/art`, keyed by URL. The UI scales it to 280 px.
 - Settings: `spotify.client_id`, `spotify.refresh_token` (secret, masked), `spotify.poll_s` (1-599, default 5).
 - Console: `spotify` (status), `spotify refresh`, `spotify playpause`, `spotify next`, `spotify prev`.
-- Simulator: `tools/simulator/src/spotify_sim.c` shows the "not set up" state. The rest of the card is the real UI.
+- Login for the PC: `python3 tools/spotify_login.py <client_id>` prints the device console commands. With `--sim` it writes the same two settings to `tools/simulator/sim_nvs.txt`, and the simulator then runs the real module.
+- Simulator: compiles the real module. JPEG decoding uses libjpeg (`tools/simulator/src/jpeg_sim.c`, same API as `esp_new_jpeg`), and there is no SD card, so the art cache is off.
 - Status: built and flashed. Verified on hardware: unconfigured state, and a fake login gives the "login expired" message from a real token request. Not yet verified with a real account (needs the developer app and the login helper).
 - Spotify Developer Terms: the Web API is used for personal playback control. Album art is shown with the track it belongs to. Spotify attribution (logo or link) is not on the device screen yet and must be added before any wider release.
 - Development Mode (since the 2026 changes): Premium is required, one Client ID, at most five users per app, and some endpoints are restricted. Player endpoints are still available.
@@ -158,7 +159,7 @@ All "Assumed" pins must be checked against the Guition schematic (the PDF in the
 | U-T3 | Themes: Midnight (dark blue), Daylight (light, dark flaps), Amber (monospace, departure-board style, low glare for the evening), Aurora (violet gradient, glass cards), Paper (flat, high contrast), Clockwork (steampunk: brass and leather, serif type, rounded rivet-edged cards), Matrix (green phosphor on black, monospace, sharp edges). | Implemented, awaiting design feedback |
 | U-T4 | Text uses Noto Sans / Noto Sans Mono / Noto Serif (SIL OFL) so Swedish characters render; icons use Material Icons (Apache 2.0) and Weather Icons (SIL OFL). Fonts are TrueType files embedded in flash and rendered by LVGL Tiny TTF. Licences: `components/ui/fonts/LICENSES.md`. | Implemented |
 | U-T5 | The design can be reviewed without hardware: `make -C tools/preview shots` renders every theme and page to `tools/preview/out/*.png` with mock data, using the same UI code as the firmware. | Implemented |
-| U-T6 | The full app runs on a PC: `make -C tools/simulator run` starts the real UI and the real data modules (weather, news, mail, settings) in an SDL window at the device size (1920 x 480), with mouse input as touch. It uses the internet and stores settings in `tools/simulator/sim_nvs.txt`. Audio is printed, not played. | Implemented, first run verified (live weather, settings sheet opens on click) |
+| U-T6 | The full app runs on a PC: `make -C tools/simulator run` starts the real UI and the real data modules (weather, news, mail, settings) in an SDL window at the device size (1920 x 480), with mouse input as touch. It uses the internet and stores settings in `tools/simulator/sim_nvs.txt`. Spotify runs the same module as the device (login: see 4.3). Audio is printed, not played. | Implemented, first run verified (live weather, settings sheet opens on click) |
 
 **Layout (1920 x 480):** 20 px margins and gaps, card area 1880 x 398, a 62 px bottom strip with the Wi-Fi indicator and page dots. Page 1: clock, weather, mail. Page 2: Spotify, news. The page layout is currently a static table (`PAGE_LAYOUT` in `ui.c`) and becomes a setting for U-2.
 

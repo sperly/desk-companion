@@ -78,6 +78,17 @@ void *heap_caps_calloc(size_t n, size_t size, uint32_t caps)
     return calloc(n, size);
 }
 
+void *heap_caps_aligned_calloc(size_t alignment, size_t n, size_t size, uint32_t caps)
+{
+    (void)caps;
+    void *p = NULL;
+    if (posix_memalign(&p, alignment, n * size) != 0) {
+        return NULL;
+    }
+    memset(p, 0, n * size);
+    return p;
+}
+
 void *heap_caps_realloc(void *ptr, size_t size, uint32_t caps)
 {
     (void)caps;
@@ -197,7 +208,7 @@ static void nvs_load_file(void)
     while (fgets(line, sizeof(line), f) && s_item_count < NVS_MAX_ITEMS) {
         nvs_item_t it = { 0 };
         char hex[NVS_MAX_DATA * 2 + 1] = { 0 };
-        if (sscanf(line, "%15s %15s %c %255s", it.ns, it.key, &it.type, hex) != 4) {
+        if (sscanf(line, "%15s %15s %c %511s", it.ns, it.key, &it.type, hex) != 4) {
             continue;
         }
         size_t n = strlen(hex) / 2;
