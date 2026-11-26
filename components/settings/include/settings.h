@@ -1,5 +1,28 @@
 #pragma once
 
+/*
+ * Settings: a registry of setting groups on top of NVS.
+ *
+ * The settings component knows no settings of its own. Each owner (the network code,
+ * the display, every widget) keeps its values in its own struct and registers a group
+ * that describes the struct's fields:
+ *
+ *     typedef struct { char user[64]; uint8_t count; } mail_cfg_t;
+ *     static mail_cfg_t s_cfg;
+ *     static const setting_def_t s_defs[] = {
+ *         { .key = "mail.user", .label = "Gmail address", .type = SETTING_STR, .max = 63,
+ *           .nvs_key = "mail_user", SETTING_FIELD(mail_cfg_t, user) },
+ *         { .key = "mail.count", .label = "Messages", .type = SETTING_INT, .min = 1, .max = 10,
+ *           .def_int = 5, .nvs_key = "mail_count", SETTING_FIELD(mail_cfg_t, count) },
+ *     };
+ *     static const settings_group_t s_group = SETTINGS_GROUP("mail", "Mail", s_cfg, s_defs);
+ *     SETTINGS_REGISTER(s_group)
+ *
+ * The owner reads a consistent copy with settings_read(&s_group, &cfg). Everything else
+ * (console, DESK.CFG import, the touch settings sheets) works on keys and text through
+ * the generic functions below, so it needs no knowledge of the owner's struct.
+ */
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -10,95 +33,6 @@
 extern "C" {
 #endif
 
-#define SETTINGS_SSID_MAX  33   /* 32 + NUL */
-#define SETTINGS_PASS_MAX  65   /* 64 + NUL */
-#define SETTINGS_TZ_MAX    64
-#define SETTINGS_HOST_MAX  64
-
-/** Notification sound ids. Names live in settings.c (settings_sound_name). */
-typedef enum {
-    SOUND_CHIME = 0,
-    SOUND_DING_DONG,
-    SOUND_BEEP,
-    SOUND_ARPEGGIO,
-    SOUND_BELL,
-    SOUND_COUNT
-} sound_id_t;
-
-/** UI themes. The order must match the theme table in components/ui/ui_theme.c. */
-typedef enum {
-    THEME_MIDNIGHT = 0,
-    THEME_DAYLIGHT,
-    THEME_AMBER,
-    THEME_AURORA,
-    THEME_PAPER,
-    THEME_CLOCKWORK,
-    THEME_MATRIX,
-    THEME_COUNT
-} theme_id_t;
-
-/** Weather units. Names live in settings.c. */
-typedef enum {
-    UNITS_METRIC = 0,       /* degC, m/s */
-    UNITS_IMPERIAL,         /* degF, mph */
-    UNITS_COUNT
-} weather_units_t;
-
-#define SETTINGS_LOCATION_MAX 48
-#define SETTINGS_COORDS_MAX   72
-#define SETTINGS_FEEDS_MAX    384
-#define SETTINGS_MAIL_USER_MAX 64
-#define SETTINGS_MAIL_PASS_MAX 64
-#define SETTINGS_SPOTIFY_ID_MAX    40
-#define SETTINGS_SPOTIFY_TOKEN_MAX 256
-
-/**
- * The typed, in-memory view of all settings. Read it with settings_get().
- * Change values only through settings_set_value() so they are validated,
- * persisted and announced to listeners.
- */
-typedef struct {
-    /* Network */
-    char wifi_ssid[SETTINGS_SSID_MAX];
-    char wifi_pass[SETTINGS_PASS_MAX];
-    char timezone[SETTINGS_TZ_MAX];     /* POSIX TZ string */
-    char ntp_server[SETTINGS_HOST_MAX];
-
-    /* Display */
-    uint8_t brightness;                 /* 0-100 % */
-    uint8_t ui_theme;                   /* theme_id_t */
-
-    /* Mail notification sound */
-    bool    mail_sound_enabled;
-    uint8_t mail_sound_id;              /* sound_id_t */
-    uint8_t mail_sound_volume;          /* 0-100 % */
-
-    /* Weather */
-    char     weather_location[SETTINGS_LOCATION_MAX];   /* city name, geocoded by Open-Meteo */
-    char     weather_country[3];                        /* ISO 3166 alpha-2 filter, "" = worldwide */
-    char     weather_coords[SETTINGS_COORDS_MAX];       /* "lat,lon,label" set by a place pick, "" = look up by name */
-    uint8_t  weather_units;                              /* weather_units_t */
-    uint16_t weather_refresh_min;
-
-    /* Gmail (IMAP with an app password) */
-    char     mail_user[SETTINGS_MAIL_USER_MAX];          /* full address, empty = widget off */
-    char     mail_pass[SETTINGS_MAIL_PASS_MAX];          /* Google app password */
-    uint8_t  mail_count;                                 /* latest unread messages to list */
-    uint16_t mail_refresh_min;
-
-    /* News */
-    char     news_feeds[SETTINGS_FEEDS_MAX];             /* RSS/Atom URLs separated by spaces */
-    uint8_t  news_count;                                 /* headlines per feed */
-    uint16_t news_refresh_min;
-
-    /* Spotify (PKCE: no client secret on the device) */
-    char     spotify_client_id[SETTINGS_SPOTIFY_ID_MAX];       /* empty = Spotify off */
-    char     spotify_refresh_token[SETTINGS_SPOTIFY_TOKEN_MAX]; /* from tools/spotify_login.py */
-    uint16_t spotify_poll_s;                                    /* now playing poll interval */
-} settings_t;
-
-/* ------------------------------------------------------------ Registry --- */
-
 typedef enum {
     SETTING_STR,    /* text; min/max = allowed length */
     SETTING_INT,    /* integer in [min, max] */
@@ -106,31 +40,85 @@ typedef enum {
     SETTING_ENUM,   /* one of enum_names, stored as its index */
 } setting_type_t;
 
-/** Public description of one setting. */
+/** Flags of a setting. */
+enum {
+    SETTING_SECRET   = 1 << 0,  /* value is masked in listings and on the touch sheet */
+    SETTING_HIDDEN   = 1 << 1,  /* not on the generated touch sheet (console and DESK.CFG only) */
+    SETTING_REQUIRED = 1 << 2,  /* the touch sheet's Save needs a value (empty still means "off" elsewhere) */
+};
+
+/** One setting: its key, how it is shown and checked, and where it lives. */
 typedef struct {
-    const char *key;                    /* dotted name, e.g. "sound.mail.volume" */
-    const char *help;
+    const char *key;                    /* dotted name, e.g. "mail.user"; unique across all groups */
+    const char *label;                  /* short name on the touch sheet, NULL = key */
+    const char *help;                   /* one line for the console listing */
+    const char *hint;                   /* STR: placeholder text on the touch sheet */
+    const char *unit;                   /* INT: shown after the value on the sheet, e.g. " min" */
     setting_type_t type;
+    uint8_t flags;                      /* SETTING_SECRET | SETTING_HIDDEN | SETTING_REQUIRED */
     int32_t min;                        /* INT/ENUM: lowest value, STR: minimum length */
     int32_t max;                        /* INT/ENUM: highest value, STR: maximum length */
-    bool secret;                        /* value is masked in listings */
+    int32_t step;                       /* INT: stepper increment on the sheet, 0 = 1 */
     const char *const *enum_names;      /* ENUM only, indexed by value */
-} setting_info_t;
+    const char *def_str;                /* STR default, NULL = "" */
+    int32_t def_int;                    /* INT/BOOL/ENUM default */
+    const char *nvs_key;                /* at most 15 characters; keep it stable so stored values survive */
+    uint16_t offset;                    /* of the field in the owner's struct (SETTING_FIELD) */
+    uint16_t size;                      /* string buffer size, or integer width 1/2/4 */
+} setting_def_t;
 
-/** Load settings from NVS (initialises NVS itself). Missing/invalid values get defaults. */
+/** Field placement for a setting_def_t: SETTING_FIELD(mail_cfg_t, user). */
+#define SETTING_FIELD(type_, field_) \
+    .offset = offsetof(type_, field_), .size = sizeof(((type_ *)0)->field_)
+
+/** A group of settings owned by one module, bound to its struct. */
+typedef struct {
+    const char *name;                   /* "mail"; also the DESK.CFG/console prefix of its keys, by convention */
+    const char *title;                  /* "Mail", for listings */
+    void *data;                         /* the owner's struct with the live values */
+    size_t size;                        /* sizeof that struct */
+    const setting_def_t *defs;
+    size_t count;
+} settings_group_t;
+
+#define SETTINGS_GROUP(name_, title_, var_, defs_) \
+    { .name = (name_), .title = (title_), .data = &(var_), .size = sizeof(var_), \
+      .defs = (defs_), .count = sizeof(defs_) / sizeof((defs_)[0]) }
+
+/**
+ * Register a group from a constructor, before app_main/main runs. The owner's struct
+ * gets its defaults at once, and the stored values when settings_init() runs.
+ */
+#define SETTINGS_REGISTER(group_) \
+    static void __attribute__((constructor)) settings_register_##group_(void) { settings_register(&(group_)); }
+
+/**
+ * @brief Add a group. Safe in a constructor.
+ *
+ * The group's struct is filled with the defaults. After settings_init() the stored
+ * values are loaded at once; before it, settings_init() loads them.
+ *
+ * @return ESP_OK, ESP_ERR_NO_MEM (table full), ESP_ERR_INVALID_ARG (bad group or duplicate key)
+ */
+esp_err_t settings_register(const settings_group_t *group);
+
+/** Initialise NVS and load the stored values of every registered group. */
 esp_err_t settings_init(void);
 
-/** Copy of the current settings (thread-safe). */
-void settings_get(settings_t *out);
+/** Consistent copy of a group's struct (thread-safe). `out` is group->size bytes. */
+void settings_read(const settings_group_t *group, void *out);
 
-/** Number of registered settings. */
+/** Registered groups, in registration order. */
+size_t settings_group_count(void);
+const settings_group_t *settings_group_at(size_t index);
+const settings_group_t *settings_group_find(const char *name);
+
+/** Every registered setting, group by group. */
 size_t settings_key_count(void);
-
-/** Description of the setting at index (0 .. count-1), NULL if out of range. */
-const setting_info_t *settings_key_info(size_t index);
+const setting_def_t *settings_key_info(size_t index);
 
 /** Description of a setting by key, NULL if unknown. */
-const setting_info_t *settings_find(const char *key);
+const setting_def_t *settings_find(const char *key);
 
 /**
  * @brief Format the current value of a setting as text.
@@ -138,6 +126,12 @@ const setting_info_t *settings_find(const char *key);
  * @return ESP_OK, ESP_ERR_NOT_FOUND (unknown key), ESP_ERR_INVALID_SIZE (buffer too small)
  */
 esp_err_t settings_get_value(const char *key, char *out, size_t out_len, bool reveal_secret);
+
+/** Integer value of an INT/BOOL/ENUM setting, `fallback` if unknown or a string. */
+int32_t settings_get_int(const char *key, int32_t fallback);
+
+/** True when a STR setting is not empty (handy for secrets). */
+bool settings_is_set(const char *key);
 
 /**
  * @brief Validate, apply and persist a new value given as text.
@@ -155,9 +149,6 @@ esp_err_t settings_unset(const char *key);
 /** Erase all stored settings and reload the defaults. Listeners are not called. */
 esp_err_t settings_factory_reset(void);
 
-/** Name of a notification sound, "?" if the id is invalid. */
-const char *settings_sound_name(sound_id_t id);
-
 /* ------------------------------------------------------------ Listeners --- */
 
 typedef void (*settings_listener_t)(const char *key, void *ctx);
@@ -166,7 +157,7 @@ typedef void (*settings_listener_t)(const char *key, void *ctx);
  * @brief Be told when settings change.
  *
  * The callback runs in the task that changed the setting, after the new value
- * is stored and the settings lock is released, so it may call settings_get().
+ * is stored and the settings lock is released, so it may call settings_read().
  * Keep callbacks short.
  *
  * @param prefix  matches keys starting with it ("wifi." or a full key); "" matches all

@@ -1,0 +1,7 @@
+config DESK_WIDGET_WEATHER
+    bool "Weather widget"
+    default y
+    help
+        Current conditions and a three-day forecast from Open-Meteo, with a place
+        search in Settings and the "weather" console command. Left out, none of its
+        code, settings or commands are built in.

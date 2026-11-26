@@ -137,8 +137,8 @@ static void sntp_task(void *arg)
     for (;;) {
         uint32_t wait_ms = NTP_OFFLINE_POLL_MS;
         if (s_status.connected) {
-            settings_t cfg;
-            settings_get(&cfg);
+            net_cfg_t cfg;
+            net_settings(&cfg);
             wait_ms = ntp_sync_once(cfg.ntp_server) == ESP_OK ? NTP_RESYNC_MS : NTP_RETRY_MS;
         }
         /* Woken early by a (re)connect or a settings change. */
@@ -153,7 +153,7 @@ static void sntp_kick(void)
     }
 }
 
-static void apply_timezone(const settings_t *cfg)
+static void apply_timezone(const net_cfg_t *cfg)
 {
     setenv("TZ", cfg->timezone, 1);
     tzset();
@@ -173,7 +173,7 @@ static void schedule_reconnect(void)
     s_backoff_ms = s_backoff_ms * 2 > RECONNECT_MAX_MS ? RECONNECT_MAX_MS : s_backoff_ms * 2;
 }
 
-static esp_err_t configure_sta(const settings_t *cfg)
+static esp_err_t configure_sta(const net_cfg_t *cfg)
 {
     wifi_config_t wc = { 0 };
     strlcpy((char *)wc.sta.ssid, cfg->wifi_ssid, sizeof(wc.sta.ssid));
@@ -189,8 +189,8 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
     if (base == WIFI_EVENT) {
         switch (id) {
         case WIFI_EVENT_STA_START: {
-            settings_t cfg;
-            settings_get(&cfg);
+            net_cfg_t cfg;
+            net_settings(&cfg);
             if (cfg.wifi_ssid[0]) {
                 esp_wifi_connect();
             } else {
@@ -207,8 +207,8 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
             s_status.ip[0] = 0;
             xEventGroupClearBits(s_ready_bits, BIT_CONNECTED);
             ESP_LOGW(TAG, "Disconnected (reason %d), retry in %u ms", ev->reason, (unsigned)s_backoff_ms);
-            settings_t cfg;
-            settings_get(&cfg);
+            net_cfg_t cfg;
+            net_settings(&cfg);
             if (cfg.wifi_ssid[0]) {
                 schedule_reconnect();
             }
@@ -255,8 +255,8 @@ static void on_setting_changed(const char *key, void *ctx)
 
 esp_err_t net_init(void)
 {
-    settings_t cfg;
-    settings_get(&cfg);
+    net_cfg_t cfg;
+    net_settings(&cfg);
     apply_timezone(&cfg);
 
     s_ready_bits = xEventGroupCreate();
@@ -293,8 +293,8 @@ esp_err_t net_init(void)
 void net_apply_time_settings(void)
 {
     /* Timezone and NTP server only: must not touch the Wi-Fi link. */
-    settings_t cfg;
-    settings_get(&cfg);
+    net_cfg_t cfg;
+    net_settings(&cfg);
     apply_timezone(&cfg);
     sntp_kick();
 }
@@ -304,8 +304,8 @@ void net_apply_wifi_settings(void)
     if (!s_status.started) {
         return;
     }
-    settings_t cfg;
-    settings_get(&cfg);
+    net_cfg_t cfg;
+    net_settings(&cfg);
     esp_timer_stop(s_reconnect_timer);
     s_backoff_ms = RECONNECT_MIN_MS;
     esp_wifi_disconnect();   /* reason 8 (ASSOC_LEAVE) is expected here */
@@ -318,8 +318,8 @@ void net_apply_wifi_settings(void)
 void net_get_status(net_status_t *out)
 {
     *out = s_status;
-    settings_t cfg;
-    settings_get(&cfg);
+    net_cfg_t cfg;
+    net_settings(&cfg);
     strlcpy(out->ssid, cfg.wifi_ssid, sizeof(out->ssid));
     out->rssi = 0;
     wifi_ap_record_t ap;

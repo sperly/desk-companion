@@ -1,6 +1,8 @@
+# The core: start-up, the UI bridge, the serial console and the DESK.CFG import.
+# It names no widget: widgets/<name>/ are components that register themselves.
 idf_component_register(
-    SRCS "main.c" "ui_bridge.c" "ui_test.c" "console.c"
+    SRCS "main.c" "core_settings.c" "ui_bridge.c" "ui_test.c" "console.c" "sd_config.c"
     INCLUDE_DIRS "."
-    REQUIRES board settings audio net weather news mail spotify ui desk_events sdcard
-    PRIV_REQUIRES lvgl__lvgl console esp_system lwip
+    REQUIRES board settings audio net ui sdcard
+    PRIV_REQUIRES lvgl__lvgl console esp_system lwip log
 )

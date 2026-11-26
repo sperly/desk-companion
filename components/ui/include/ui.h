@@ -1,11 +1,12 @@
 #pragma once
 
 /*
- * DeskCompanion user interface.
+ * DeskCompanion user interface: the dashboard pages, status strip and settings sheets.
+ * The widget cards themselves live in widgets/ and use ui_widget.h.
  *
  * All functions must be called with the LVGL lock held (board_lvgl_lock) on the
- * device. The code only depends on LVGL and the plain data structs of the data
- * modules, so it also builds on a PC for design previews (tools/preview).
+ * device. The code depends on LVGL and the settings registry only, so it also runs
+ * in the PC simulator.
  */
 
 #include <stdbool.h>
@@ -13,39 +14,11 @@
 #include <stdint.h>
 #include <time.h>
 
-#include "mail.h"
-#include "news.h"
-#include "weather.h"
+#include "ui_widget.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-#define UI_QUEUE_MAX 5
-
-/** Playback buttons on the Spotify card. */
-typedef enum {
-    UI_SPOTIFY_PLAY_PAUSE,
-    UI_SPOTIFY_NEXT,
-    UI_SPOTIFY_PREVIOUS,
-} ui_spotify_cmd_t;
-
-/** Spotify state as the UI needs it (filled by the Spotify module). */
-typedef struct {
-    bool     valid;                 /* false: nothing loaded on a device (idle text shown) */
-    bool     playing;
-    char     status[64];            /* shown instead of the idle text, "" = none */
-    char     title[96];
-    char     artist[96];            /* artists or show name */
-    char     album[96];
-    uint32_t pos_s;
-    uint32_t len_s;
-    size_t   queue_n;
-    struct {
-        char title[96];
-        char artist[96];
-    } queue[UI_QUEUE_MAX];
-} ui_spotify_t;
 
 /** Build the screens on the active LVGL screen. Theme index = settings `ui.theme`. */
 void ui_init(int theme);
@@ -64,49 +37,49 @@ int  ui_page_count(void);
 void ui_show_page(int idx);
 int  ui_current_page(void);
 
-/* ---- Data (copy of the module data, safe to pass stack/temporary memory) ---- */
+/* ---- Dashboard layout ---- */
 
-void ui_update_clock(const struct tm *now);
-void ui_update_weather(const weather_data_t *w);        /* NULL: no data yet */
-void ui_update_news(const news_data_t *n);
-void ui_update_mail(const mail_data_t *m);
-void ui_update_spotify(const ui_spotify_t *s);
-
-/**
- * Cover art, RGB565 little-endian, square. NULL (or 0 size) hides the art.
- * The pixels must stay valid until the next call: the UI points at them, it does not copy.
+/*
+ * The widgets compiled in, and which of them sit on which page. The layout text is the
+ * setting ui.layout: widget names left to right, pages separated by '/', for example
+ * "clock,weather,mail/spotify,news". "" means the default layout. Widgets left out are
+ * hidden. The user changes it in Settings > Dashboard and by dragging cards (hold a
+ * card's top-right corner); those changes are saved to the setting ui.layout.
  */
-void ui_update_spotify_art(const uint16_t *px, uint16_t w, uint16_t h);
+int         ui_widget_count(void);
+const char *ui_widget_name(int idx);          /* "clock", as used in ui.layout */
+const char *ui_widget_title(int idx);         /* "Clock" */
+const char *ui_widget_description(int idx);
+/** Show a layout (does not save it). Unknown names are skipped. false: nothing usable, default shown. */
+bool        ui_set_layout(const char *layout);
+void        ui_get_layout(char *out, size_t out_size);
 
 /** Wi-Fi indicator in the status strip. */
 void ui_update_status(bool wifi_connected, const char *ssid);
 
-/* ---- Settings (touch) ---- */
-
-/** Result of a place search. Called once per request, with the LVGL lock held. */
-typedef void (*ui_search_result_t)(bool ok, const weather_place_t *places, size_t count);
+/* ---- Host ---- */
 
 /**
- * Device services used by the settings screens. The UI never touches settings
- * storage, the network or the weather module itself. The host (main/ui_bridge.c,
- * or the PC preview) fills in every field before ui_init().
+ * What the UI needs from the device. Settings are read and written through the
+ * settings registry; the host applies them with its own listeners (theme, brightness,
+ * layout). Fill it in before ui_init(). Every field may be NULL.
  */
 typedef struct {
-    void (*set_theme)(int idx);
-    void (*set_brightness)(int percent);                    /* 10-100 */
-    int  (*get_brightness)(void);
-    void (*get_location)(char *out, size_t out_size);       /* current place name, "" if none */
-    /* Start a place search and return at once. The host calls done() later, with the LVGL lock held. */
-    void (*search_places)(const char *query, ui_search_result_t done);
-    void (*select_place)(const weather_place_t *place);
-    /* Playback button. Returns at once; the host sends the command in the background. May be NULL. */
-    void (*spotify_control)(ui_spotify_cmd_t cmd);
+    /* The LVGL lock, for ui_lock() in other tasks. lock() returns false on timeout. */
+    bool (*lock)(void);
+    void (*unlock)(void);
+    /* Import DESK.CFG from the uSD card (see main/sd_config.h). Writes a one-line result. */
+    void (*import_sd_config)(char *msg, size_t msg_size);
 } ui_host_t;
 
 void ui_set_host(const ui_host_t *host);
+
+/* ---- Settings (touch) ---- */
+
 void ui_settings_open(void);                    /* settings sheet, opened by the gear button */
-void ui_location_open(const char *query);       /* place picker; a non-empty query is searched at once */
-void ui_close_sheets(void);                     /* hide the settings and place sheets */
+bool ui_settings_page_open(const char *widget); /* a widget's settings sheet; false if it has none */
+void ui_widgets_open(void);                     /* which widgets are on the dashboard */
+void ui_close_sheets(void);                     /* hide every settings sheet */
 
 #ifdef __cplusplus
 }

@@ -1,0 +1,6 @@
+config DESK_WIDGET_NEWS
+    bool "News widget"
+    default y
+    help
+        The latest headlines from RSS/Atom feeds (setting news.feeds) and the "news"
+        console command. Left out, none of its code, settings or commands are built in.

@@ -1,0 +1,247 @@
+/*
+ * Screenshot mode (simulator --shots <dir>): renders the real UI offscreen and writes
+ * PNGs of every theme, page and settings sheet, plus a scripted drag-and-drop demo.
+ *
+ * Nothing touches the network or the real settings: NVS is kept in memory, the widgets'
+ * services are not started, and each widget's preview.c supplies mock settings and data
+ * (ui_widget.h, UI_PREVIEW_REGISTER). Time is simulated, so runs give the same result.
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <time.h>
+
+#include "lvgl.h"
+#include "settings.h"
+#include "ui.h"
+
+#define W 1920
+#define H 480
+
+static uint8_t *s_fb;
+static uint32_t s_ms = 100000;
+static struct { bool down; int32_t x, y; } s_touch;
+
+static uint32_t tick_ms(void)
+{
+    return s_ms;
+}
+
+static void touch_read(lv_indev_t *indev, lv_indev_data_t *data)
+{
+    (void)indev;
+    data->point.x = s_touch.x;
+    data->point.y = s_touch.y;
+    data->state = s_touch.down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+}
+
+/* Advance simulated time, letting LVGL read the touch every 10 ms. */
+static void run_ms(uint32_t ms)
+{
+    for (uint32_t t = 0; t < ms; t += 10) {
+        s_ms += 10;
+        lv_timer_handler();
+    }
+}
+
+/* Move the touch in small steps, like a finger. */
+static void touch_move(int32_t x, int32_t y, uint32_t ms)
+{
+    const int32_t x0 = s_touch.x, y0 = s_touch.y;
+    const int steps = (int)(ms / 10);
+    for (int i = 1; i <= steps; i++) {
+        s_touch.x = x0 + (x - x0) * i / steps;
+        s_touch.y = y0 + (y - y0) * i / steps;
+        run_ms(10);
+    }
+}
+
+static void flush_cb(lv_display_t *d, const lv_area_t *a, uint8_t *px)
+{
+    const int w = lv_area_get_width(a), h = lv_area_get_height(a);
+    for (int y = 0; y < h; y++) {
+        memcpy(s_fb + ((a->y1 + y) * W + a->x1) * 4, px + y * w * 4, (size_t)w * 4);
+    }
+    lv_display_flush_ready(d);
+}
+
+static void save_png(const char *path)
+{
+    char ppm[1024];
+    snprintf(ppm, sizeof(ppm), "%s.ppm", path);
+    FILE *f = fopen(ppm, "wb");
+    if (!f) {
+        fprintf(stderr, "cannot write %s\n", ppm);
+        return;
+    }
+    fprintf(f, "P6\n%d %d\n255\n", W, H);
+    for (int i = 0; i < W * H; i++) {
+        const uint8_t *p = s_fb + i * 4;
+        fputc(p[2], f);
+        fputc(p[1], f);
+        fputc(p[0], f);
+    }
+    fclose(f);
+    char cmd[3200];
+    snprintf(cmd, sizeof(cmd), "convert '%s' '%s' && rm -f '%s'", ppm, path, ppm);
+    if (system(cmd) != 0) {
+        fprintf(stderr, "convert failed (is ImageMagick installed?)\n");
+    }
+}
+
+/* <dir>/<theme>_<name>.png, all lower case. */
+static void shot(lv_display_t *d, const char *dir, const char *theme, const char *name)
+{
+    lv_refr_now(d);
+    lv_refr_now(d);
+    char file[128], path[700];
+    snprintf(file, sizeof(file), "%s%s%s", theme ? theme : "", theme ? "_" : "", name);
+    for (char *c = file; *c; c++) {
+        if (*c >= 'A' && *c <= 'Z') *c += 32;
+    }
+    snprintf(path, sizeof(path), "%s/%s.png", dir, file);
+    save_png(path);
+    printf("wrote %s\n", path);
+}
+
+static bool host_lock(void)
+{
+    return true;                    /* one thread: nothing else touches LVGL */
+}
+
+static void host_unlock(void)
+{
+}
+
+static void host_import(char *msg, size_t n)
+{
+    snprintf(msg, n, "No DESK.CFG on the uSD card.");
+}
+
+static void hold_corner(int32_t x, int32_t y)
+{
+    s_touch.x = x;
+    s_touch.y = y;
+    s_touch.down = true;
+    run_ms(1100);
+}
+
+/*
+ * Rearranging by touch. The clock does not fit next to Spotify and News, so holding it at
+ * the right edge opens page 3 for it. Then Mail is carried past full page 2 to join it.
+ * Needs the default widgets; with others built in the shots still run but show other moves.
+ */
+static void drag_demo(lv_display_t *d, const char *dir)
+{
+    ui_set_theme(0);
+    ui_set_layout("");
+    ui_show_page(0);
+    ui_previews_run(UI_PREVIEW_DATA, NULL);
+    run_ms(50);
+
+    s_touch.x = 650;                /* clock card: x 20-682, the grip is its top-right 84 px */
+    s_touch.y = 50;
+    s_touch.down = true;
+    run_ms(600);
+    shot(d, dir, NULL, "drag_1_hold");      /* ring partly filled */
+    run_ms(500);
+    touch_move(1250, 120, 400);
+    shot(d, dir, NULL, "drag_2_move");      /* clock lifted, gap after weather */
+    touch_move(1895, 120, 300);
+    run_ms(700);
+    shot(d, dir, NULL, "drag_3_newpage");   /* page 2 is full: a new page 3 */
+    s_touch.down = false;
+    run_ms(100);
+    shot(d, dir, NULL, "drag_4_drop");
+
+    ui_show_page(0);
+    run_ms(50);
+    hold_corner(1830, 50);          /* mail, now the right card on page 1 */
+    touch_move(1895, 200, 300);
+    run_ms(700);                    /* page 2 has no room: straight to page 3 */
+    touch_move(300, 200, 500);      /* to the left of the clock */
+    run_ms(100);
+    shot(d, dir, NULL, "drag_5_skip");
+    s_touch.down = false;
+    run_ms(100);
+    shot(d, dir, NULL, "drag_6_drop");
+
+    /* A short tap on a corner must not pick the card up. */
+    s_touch.x = 1860; s_touch.y = 50; s_touch.down = true;
+    run_ms(300);
+    s_touch.down = false;
+    run_ms(100);
+    shot(d, dir, NULL, "drag_7_tap");
+
+    char saved[128] = "";
+    settings_get_value("ui.layout", saved, sizeof(saved), false);
+    printf("saved ui.layout = \"%s\"\n", saved);
+    settings_unset("ui.layout");
+    ui_set_layout("");
+}
+
+int sim_shots(const char *dir, const char *only_theme)
+{
+    lv_init();
+    lv_tick_set_cb(tick_ms);
+    s_fb = malloc((size_t)W * H * 4);
+    uint8_t *buf = malloc((size_t)W * H * 4);
+    lv_display_t *d = lv_display_create(W, H);
+    lv_display_set_color_format(d, LV_COLOR_FORMAT_ARGB8888);
+    lv_display_set_buffers(d, buf, NULL, (uint32_t)W * H * 4, LV_DISPLAY_RENDER_MODE_FULL);
+    lv_display_set_flush_cb(d, flush_cb);
+
+    if (settings_init() != ESP_OK) {
+        return 1;
+    }
+    static const ui_host_t host = { .lock = host_lock, .unlock = host_unlock, .import_sd_config = host_import };
+    ui_set_host(&host);
+    ui_init(0);
+    ui_previews_run(UI_PREVIEW_DATA, NULL);
+    ui_update_status(true, "Swedspot_Guest");
+
+    lv_indev_t *touch = lv_indev_create();
+    lv_indev_set_type(touch, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(touch, touch_read);
+    lv_indev_set_display(touch, d);
+    s_touch.x = 1800;
+    s_touch.y = 300;
+
+    for (int t = 0; t < ui_theme_count(); t++) {
+        const char *theme = ui_theme_name(t);
+        if (only_theme && strcasecmp(only_theme, theme) != 0) {
+            continue;
+        }
+        ui_set_theme(t);
+        for (int p = 0; p < ui_page_count(); p++) {
+            ui_show_page(p);
+            ui_previews_run(UI_PREVIEW_DATA, NULL);
+            char name[16];
+            snprintf(name, sizeof(name), "page%d", p + 1);
+            shot(d, dir, theme, name);
+        }
+        ui_show_page(0);
+
+        ui_settings_open();
+        shot(d, dir, theme, "settings");
+
+        /* Every widget's settings sheet, filled in by its preview. */
+        for (int i = 0; i < ui_widget_n(); i++) {
+            const ui_widget_t *w = ui_widget_at(i);
+            if (w->settings && ui_settings_page_open(w->name)) {
+                ui_previews_run(UI_PREVIEW_SHEET, w->name);
+                shot(d, dir, theme, w->name);
+            }
+        }
+
+        ui_widgets_open();
+        shot(d, dir, theme, "widgets");
+        ui_close_sheets();
+    }
+    if (!only_theme) {
+        drag_demo(d, dir);
+    }
+    return 0;
+}

@@ -9,6 +9,22 @@
 extern "C" {
 #endif
 
+#define NET_SSID_MAX 33   /* 32 + NUL */
+#define NET_PASS_MAX 65   /* 64 + NUL */
+#define NET_TZ_MAX   64
+#define NET_HOST_MAX 64
+
+/** Network settings (keys wifi.* and time.*). */
+typedef struct {
+    char wifi_ssid[NET_SSID_MAX];
+    char wifi_pass[NET_PASS_MAX];
+    char timezone[NET_TZ_MAX];          /* POSIX TZ string */
+    char ntp_server[NET_HOST_MAX];
+} net_cfg_t;
+
+/** Copy of the network settings. */
+void net_settings(net_cfg_t *out);
+
 typedef struct {
     bool    started;          /* Wi-Fi stack is up (link to the C6 works) */
     bool    connected;        /* associated and has an IP address */

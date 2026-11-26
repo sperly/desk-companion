@@ -1,0 +1,7 @@
+config DESK_WIDGET_SPOTIFY
+    bool "Spotify widget"
+    default y
+    help
+        Now playing with cover art, playback buttons and the queue, the cover art
+        cache on the uSD card, the sign-in sheet in Settings and the "spotify"
+        console command. Left out, none of its code, settings or commands are built in.

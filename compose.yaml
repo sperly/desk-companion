@@ -1,0 +1,76 @@
+# Build, flash and monitor the firmware with ESP-IDF in a container; nothing to install
+# on the host but Docker.
+#
+#   docker compose run --rm build              idf.py build
+#   docker compose run --rm flash              build and flash
+#   docker compose run --rm monitor            serial monitor (Ctrl+] quits)
+#   docker compose run --rm flash-monitor      build, flash, then monitor
+#   docker compose run --rm idf <args>         idf.py without the board, e.g. menuconfig, size, fullclean
+#   docker compose run --rm shell              bash with ESP-IDF and the board's port (erase-flash etc.)
+#
+# The board's port is /dev/ttyACM0 unless ESPPORT says otherwise:
+#   ESPPORT=/dev/ttyACM1 docker compose run --rm flash
+#
+# Files are written as user 1000:1000. If your IDs differ, export HOST_UID and HOST_GID
+# (in zsh, UID is not exported):  export HOST_UID=$(id -u) HOST_GID=$(id -g)
+#
+# ccache and the component manager cache live in .cache/idf-home (gitignored), so later
+# builds are fast. The ESP-IDF version matches dependencies.lock; change both together.
+
+x-idf: &idf
+  image: espressif/idf:v6.1.1
+  user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+  working_dir: /project
+  volumes:
+    - .:/project
+  environment:
+    HOME: /project/.cache/idf-home
+    IDF_CCACHE_ENABLE: "1"
+  entrypoint: ["/opt/esp/entrypoint.sh", "idf.py"]
+  init: true
+
+x-serial: &serial
+  devices:
+    - "${ESPPORT:-/dev/ttyACM0}:${ESPPORT:-/dev/ttyACM0}"
+  group_add:
+    - dialout
+  environment:
+    HOME: /project/.cache/idf-home
+    IDF_CCACHE_ENABLE: "1"
+    ESPPORT: "${ESPPORT:-/dev/ttyACM0}"
+
+services:
+  build:
+    <<: *idf
+    command: ["build"]
+
+  flash:
+    <<: [*serial, *idf]
+    command: ["flash"]
+
+  monitor:
+    <<: [*serial, *idf]
+    command: ["monitor"]
+    tty: true
+    stdin_open: true
+
+  flash-monitor:
+    <<: [*serial, *idf]
+    command: ["flash", "monitor"]
+    tty: true
+    stdin_open: true
+
+  # Any idf.py command that needs no board: docker compose run --rm idf menuconfig
+  idf:
+    <<: *idf
+    command: ["--help"]
+    tty: true
+    stdin_open: true
+
+  # With the board's port, for anything else (idf.py erase-flash, esptool.py chip-id, ...)
+  shell:
+    <<: [*serial, *idf]
+    entrypoint: ["/opt/esp/entrypoint.sh", "bash"]
+    command: []
+    tty: true
+    stdin_open: true

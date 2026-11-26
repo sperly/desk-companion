@@ -1,46 +1,93 @@
 /*
- * Touch settings. Two full-screen sheets over the pages:
+ * Touch settings. Full-screen sheets over the pages:
  *
- *   settings  theme, brightness and the weather place. Opened by the gear button.
- *   location  place search with an on-screen keyboard (å ä ö included) and the results.
- *             Opened from the settings sheet.
+ *   settings  theme, brightness, a card for every widget with a settings page, and the
+ *             dashboard card. Opened by the gear button.
+ *   widget    a widget's settings sheet: generated from its settings group (text fields
+ *             with a keyboard, - / + steppers, Save and the page's own buttons), or the
+ *             widget's own sheet (ui_settings_page_t.open).
+ *   widgets   which compiled-in widgets are on the dashboard, and a layout reset.
  *
- * Both use the shared styles, so they restyle with the theme like everything else.
- * Device actions go through ui_host_t (see ui.h). The UI never blocks on the network:
- * the host runs the search elsewhere and calls back with the lock held.
+ * Values are read and written through the settings registry; the device applies them
+ * with its own listeners. Everything uses the shared styles, so it restyles with the
+ * theme like the rest.
  */
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-#include "ui_icons.h"
 #include "ui_internal.h"
 
 #define SCREEN_W        1920
 #define SCREEN_H        480
-#define MARGIN          24
+#define MARGIN          UI_SHEET_MARGIN
 #define MAX_THEMES      8
+#define MAX_SHEETS      16
+#define MAX_PAGES       8               /* widget cards on the settings screen */
 #define BRIGHT_MIN      10
 #define BRIGHT_MAX      100
 #define BRIGHT_STEP     10
-#define PLACE_LIST_MAX  WEATHER_SEARCH_MAX
-#define QUERY_MAX       64
+#define FORM_W          776             /* left column of a generated sheet */
+#define FORM_TOP        104             /* below the back button and heading */
+#define FORM_FIELDS     4
+#define FORM_STEPS      4
+#define MSG_SHOW_MS     5000            /* an action's message hides the status line this long */
 
 #define C(x) lv_color_hex(x)
 
 static ui_host_t s_host;
+static lv_obj_t *s_screen;
+static lv_obj_t *s_sheets[MAX_SHEETS];
+static int s_sheet_n;
 
-static lv_obj_t *s_settings, *s_location;
+static lv_obj_t *s_settings;
 static lv_obj_t *s_tiles[MAX_THEMES];
-static lv_obj_t *s_bar, *s_bright_value, *s_loc_label;
-static lv_obj_t *s_ta, *s_kb, *s_status, *s_results;
-static weather_place_t s_places[PLACE_LIST_MAX];
-static size_t s_place_n;
+static lv_obj_t *s_bar, *s_bright_value;
+
+/* A widget's card on the settings screen, and its generated sheet (NULL with a custom one). */
+typedef struct form form_t;
+static struct {
+    const ui_widget_t *w;
+    lv_obj_t *value, *status, *btn_label;
+    form_t *form;
+} s_pages[MAX_PAGES];
+static int s_page_n;
+
+typedef struct {
+    const setting_def_t *def;
+    lv_obj_t *value;
+} stepper_t;
+
+struct form {
+    const ui_settings_page_t *pg;
+    lv_obj_t *sheet, *kb, *status, *info, *target;
+    lv_obj_t *fields[FORM_FIELDS];
+    const setting_def_t *fdefs[FORM_FIELDS];
+    int nfields;
+    stepper_t steps[FORM_STEPS];
+    int nsteps;
+    bool upper;
+    uint32_t msg_until;         /* lv_tick until which an action's message stays */
+};
+
+/* Dashboard card and the widgets sheet. */
+#define WIDGETS_MAX 16
+static lv_obj_t *s_widgets, *s_dash_value, *s_widgets_msg;
+static struct {
+    lv_obj_t *card, *btn, *btn_label;
+} s_wrows[WIDGETS_MAX];
+static uint32_t s_widgets_msg_until;
 
 void ui_set_host(const ui_host_t *host)
 {
     s_host = *host;
+}
+
+const ui_host_t *ui_host(void)
+{
+    return &s_host;
 }
 
 /* ============================================================== Helpers == */
@@ -51,29 +98,6 @@ static lv_obj_t *plain_box(lv_obj_t *parent)
     lv_obj_remove_style_all(o);
     lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
     return o;
-}
-
-/* A button of a fixed size with press feedback. Children are laid out in a centred row. */
-static lv_obj_t *button(lv_obj_t *parent, int32_t w, int32_t h, const lv_style_t *style)
-{
-    lv_obj_t *b = plain_box(parent);
-    lv_obj_add_style(b, style, 0);
-    lv_obj_set_size(b, w, h);
-    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_opa(b, LV_OPA_60, LV_STATE_PRESSED);
-    return b;
-}
-
-/* A label that stays on one line and ends in "..." when too long. */
-static lv_obj_t *one_line(lv_obj_t *parent, const lv_style_t *style, const char *text)
-{
-    lv_obj_t *l = ui_label(parent, style, text);
-    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_width(l, lv_pct(100));
-    lv_obj_set_height(l, lv_font_get_line_height(lv_obj_get_style_text_font(l, LV_PART_MAIN)));
-    return l;
 }
 
 /* A large symbol for +/- (the icon fonts only hold icons, so this uses the text font). */
@@ -93,30 +117,79 @@ static lv_obj_t *card(lv_obj_t *parent)
     return c;
 }
 
+static bool expired(uint32_t until)
+{
+    return (int32_t)(lv_tick_get() - until) >= 0;
+}
+
+/* ================================================================ Sheets == */
+
 static void sheet_hide(lv_obj_t *s)
 {
     lv_obj_add_flag(s, LV_OBJ_FLAG_HIDDEN);
 }
 
-static void sheet_show(lv_obj_t *s)
+static bool sheet_visible(lv_obj_t *s)
 {
-    lv_obj_remove_flag(s, LV_OBJ_FLAG_HIDDEN);
+    return s && !lv_obj_has_flag(s, LV_OBJ_FLAG_HIDDEN);
 }
 
 /* A full-screen sheet. It is clickable so that touches and swipes do not reach the pages below. */
-static lv_obj_t *sheet_create(lv_obj_t *screen)
+static lv_obj_t *sheet_new(void)
 {
-    lv_obj_t *s = plain_box(screen);
+    lv_obj_t *s = plain_box(s_screen ? s_screen : lv_screen_active());
     lv_obj_add_style(s, &g_st.screen, 0);
     lv_obj_set_size(s, SCREEN_W, SCREEN_H);
     lv_obj_add_flag(s, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(s, LV_OBJ_FLAG_HIDDEN);
+    if (s_sheet_n < MAX_SHEETS) {
+        s_sheets[s_sheet_n++] = s;
+    }
     return s;
+}
+
+static void back_cb(lv_event_t *e)
+{
+    (void)e;
+    ui_settings_open();
+}
+
+lv_obj_t *ui_sheet_create(const char *title)
+{
+    lv_obj_t *s = sheet_new();
+    lv_obj_t *back = ui_button(s, 64, 64, &g_st.btn);
+    lv_obj_set_pos(back, MARGIN, MARGIN);
+    ui_icon(back, &g_st.btn_icon, false, IC_CHEVRON_LEFT);
+    lv_obj_add_event_cb(back, back_cb, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *t = ui_label(s, &g_st.heading, title ? title : "");
+    lv_obj_set_pos(t, MARGIN + 84, MARGIN + 22);
+    return s;
+}
+
+void ui_close_sheets(void)
+{
+    for (int i = 0; i < s_sheet_n; i++) {
+        sheet_hide(s_sheets[i]);
+    }
+}
+
+void ui_sheet_open(lv_obj_t *sheet)
+{
+    ui_close_sheets();
+    if (sheet) {
+        lv_obj_remove_flag(sheet, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(sheet);
+    }
 }
 
 /* ================================================================ Actions == */
 
-static void open_location(const char *query);
+static void open_page(int idx);
+static void open_widgets(void);
+static void widgets_refresh(void);
+static void dashboard_refresh(void);
+static void pages_refresh(void);
 
 static void close_settings_cb(lv_event_t *e)
 {
@@ -124,27 +197,23 @@ static void close_settings_cb(lv_event_t *e)
     sheet_hide(s_settings);
 }
 
-void ui_send_spotify_cmd(ui_spotify_cmd_t cmd)
-{
-    if (s_host.spotify_control) {
-        s_host.spotify_control(cmd);
-    }
-}
-
 static void tile_cb(lv_event_t *e)
 {
     const int idx = (int)(intptr_t)lv_event_get_user_data(e);
-    s_host.set_theme(idx);
+    /* The device's listener on ui.theme switches the theme. */
+    settings_set_value("ui.theme", ui_theme_name(idx));
     ui_settings_refresh();
 }
 
 static void brightness_cb(lv_event_t *e)
 {
     const int delta = (int)(intptr_t)lv_event_get_user_data(e);
-    int v = s_host.get_brightness() + delta;
+    int v = (int)settings_get_int("display.brightness", 60) + delta;
     if (v < BRIGHT_MIN) v = BRIGHT_MIN;
     if (v > BRIGHT_MAX) v = BRIGHT_MAX;
-    s_host.set_brightness(v);
+    char text[8];
+    snprintf(text, sizeof(text), "%d", v);
+    settings_set_value("display.brightness", text);
     ui_settings_refresh();
 }
 
@@ -152,12 +221,6 @@ static void open_settings_cb(lv_event_t *e)
 {
     (void)e;
     ui_settings_open();
-}
-
-static void change_place_cb(lv_event_t *e)
-{
-    (void)e;
-    open_location(NULL);
 }
 
 /* ============================================================ Settings sheet == */
@@ -228,7 +291,7 @@ static void build_brightness_card(lv_obj_t *parent)
     lv_obj_set_style_pad_gap(ctl, 16, 0);
     lv_obj_set_flex_align(ctl, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    lv_obj_t *minus = button(ctl, 72, 72, &g_st.btn);
+    lv_obj_t *minus = ui_button(ctl, 72, 72, &g_st.btn);
     big_symbol(minus, "-");
     lv_obj_add_event_cb(minus, brightness_cb, LV_EVENT_CLICKED, (void *)(intptr_t)-BRIGHT_STEP);
 
@@ -239,22 +302,56 @@ static void build_brightness_card(lv_obj_t *parent)
     lv_obj_add_style(s_bar, &g_st.bar_bg, LV_PART_MAIN);
     lv_obj_add_style(s_bar, &g_st.bar_ind, LV_PART_INDICATOR);
 
-    lv_obj_t *plus = button(ctl, 72, 72, &g_st.btn);
+    lv_obj_t *plus = ui_button(ctl, 72, 72, &g_st.btn);
     big_symbol(plus, "+");
     lv_obj_add_event_cb(plus, brightness_cb, LV_EVENT_CLICKED, (void *)(intptr_t)BRIGHT_STEP);
 }
 
-static void build_location_card(lv_obj_t *parent)
+static void page_card_cb(lv_event_t *e)
+{
+    open_page((int)(intptr_t)lv_event_get_user_data(e));
+}
+
+static void build_page_card(lv_obj_t *parent, int idx)
+{
+    const ui_settings_page_t *pg = s_pages[idx].w->settings;
+    lv_obj_t *c = card(parent);
+    lv_obj_set_flex_grow(c, 1);
+
+    lv_obj_t *head = ui_row(c);
+    lv_obj_set_style_pad_gap(head, 12, 0);
+    ui_label(head, &g_st.heading, pg->title ? pg->title : s_pages[idx].w->title);
+    lv_obj_t *st = ui_label(head, &g_st.small_muted, "");
+    /* One line: a long status ends in "..." instead of wrapping and pushing the button down. */
+    lv_label_set_long_mode(st, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_height(st, lv_font_get_line_height(lv_obj_get_style_text_font(st, LV_PART_MAIN)));
+    lv_obj_set_flex_grow(st, 1);
+    lv_obj_set_style_text_align(st, LV_TEXT_ALIGN_RIGHT, 0);
+    s_pages[idx].status = st;
+
+    s_pages[idx].value = ui_one_line(c, &g_st.text_strong, "");
+
+    lv_obj_t *b = ui_button(c, lv_pct(100), 56, &g_st.btn_primary);
+    s_pages[idx].btn_label = ui_label(b, &g_st.badge_text, "");
+    lv_obj_add_event_cb(b, page_card_cb, LV_EVENT_CLICKED, (void *)(intptr_t)idx);
+}
+
+static void dashboard_card_cb(lv_event_t *e)
+{
+    (void)e;
+    open_widgets();
+}
+
+static void build_dashboard_card(lv_obj_t *parent)
 {
     lv_obj_t *c = card(parent);
     lv_obj_set_flex_grow(c, 1);
-    ui_label(c, &g_st.heading, "WEATHER LOCATION");
+    ui_label(c, &g_st.heading, "DASHBOARD");
+    s_dash_value = ui_one_line(c, &g_st.text_strong, "");
 
-    s_loc_label = one_line(c, &g_st.text_strong, "");
-
-    lv_obj_t *b = button(c, lv_pct(100), 56, &g_st.btn_primary);
-    ui_label(b, &g_st.badge_text, "Change place");
-    lv_obj_add_event_cb(b, change_place_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *b = ui_button(c, lv_pct(100), 56, &g_st.btn_primary);
+    ui_label(b, &g_st.badge_text, "Choose widgets");
+    lv_obj_add_event_cb(b, dashboard_card_cb, LV_EVENT_CLICKED, NULL);
 }
 
 static void build_settings(lv_obj_t *s)
@@ -269,7 +366,7 @@ static void build_settings(lv_obj_t *s)
     lv_obj_t *gap = plain_box(head);
     lv_obj_set_flex_grow(gap, 1);
     lv_obj_set_height(gap, 1);
-    lv_obj_t *close = button(head, 56, 56, &g_st.btn);
+    lv_obj_t *close = ui_button(head, 56, 56, &g_st.btn);
     ui_icon(close, &g_st.btn_icon, false, IC_CLOSE);
     lv_obj_add_event_cb(close, close_settings_cb, LV_EVENT_CLICKED, NULL);
 
@@ -278,216 +375,604 @@ static void build_settings(lv_obj_t *s)
     lv_obj_t *row = ui_row(s);
     lv_obj_set_style_pad_gap(row, 16, 0);
     build_brightness_card(row);
-    build_location_card(row);
+    for (int i = 0; i < s_page_n; i++) {
+        build_page_card(row, i);
+    }
+    build_dashboard_card(row);
+
+    /* A grid, so the cards share the width and stretch to the tallest one in every theme. */
+    static int32_t cols[MAX_PAGES + 3];
+    static const int32_t rows[] = { LV_GRID_CONTENT, LV_GRID_TEMPLATE_LAST };
+    int ncol = 0;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(row) && ncol < MAX_PAGES + 2; i++) {
+        lv_obj_set_grid_cell(lv_obj_get_child(row, (int32_t)i), LV_GRID_ALIGN_STRETCH, ncol, 1,
+                             LV_GRID_ALIGN_STRETCH, 0, 1);
+        cols[ncol++] = LV_GRID_FR(1);
+    }
+    cols[ncol] = LV_GRID_TEMPLATE_LAST;
+    lv_obj_set_layout(row, LV_LAYOUT_GRID);
+    lv_obj_set_grid_dsc_array(row, cols, rows);
 }
 
-/* ============================================================= Place picker == */
+/* ========================================================= Generated sheets == */
 
-static void clear_results(void)
+/* Text of a field without leading and trailing spaces. */
+static void field_text(lv_obj_t *ta, char *out, size_t n)
 {
-    lv_obj_clean(s_results);
+    const char *s = lv_textarea_get_text(ta);
+    while (*s == ' ') s++;
+    snprintf(out, n, "%s", s);
+    size_t l = strlen(out);
+    while (l > 0 && out[l - 1] == ' ') out[--l] = '\0';
 }
 
-static void set_status(const char *text)
+static const char *label_of(const setting_def_t *d)
 {
-    lv_label_set_text(s_status, text);
+    return d->label ? d->label : d->key;
 }
 
-static void start_search(void);
-static void pick_cb(lv_event_t *e);
-
-/* Keyboard keys: letters insert their text, "Del" deletes, "Search" starts the search. */
-static void key_cb(lv_event_t *e)
+/* A message from the last action shows instead of the page's status for a while. */
+static void form_msg(form_t *f, const char *text)
 {
-    lv_obj_t *kb = lv_event_get_target(e);
-    const uint32_t id = lv_buttonmatrix_get_selected_button(kb);
-    if (id == LV_BUTTONMATRIX_BUTTON_NONE) {
+    lv_label_set_text(f->status, text);
+    f->msg_until = lv_tick_get() + MSG_SHOW_MS;
+}
+
+static void form_status_refresh(form_t *f)
+{
+    if (!expired(f->msg_until)) {
         return;
     }
-    const char *t = lv_buttonmatrix_get_button_text(kb, id);
+    char st[96] = "";
+    if (f->pg->status) {
+        f->pg->status(st, sizeof(st));
+    }
+    lv_label_set_text(f->status, st);
+    if (f->info && f->pg->info) {
+        f->pg->info(st, sizeof(st));
+        lv_label_set_text(f->info, st);
+    }
+}
+
+/* The field that receives the keys has an accent border and the cursor. */
+static void form_focus(form_t *f, lv_obj_t *ta)
+{
+    f->target = ta;
+    for (int i = 0; i < f->nfields; i++) {
+        lv_obj_t *o = f->fields[i];
+        if (o == ta) {
+            lv_obj_set_style_border_color(o, C(ui_theme_current()->accent), 0);
+            lv_obj_set_style_border_width(o, 3, 0);
+            lv_obj_remove_local_style_prop(o, LV_STYLE_OPA, LV_PART_CURSOR);
+            lv_obj_add_state(o, LV_STATE_FOCUSED);
+        } else {
+            lv_obj_remove_local_style_prop(o, LV_STYLE_BORDER_COLOR, 0);
+            lv_obj_remove_local_style_prop(o, LV_STYLE_BORDER_WIDTH, 0);
+            lv_obj_set_style_opa(o, LV_OPA_TRANSP, LV_PART_CURSOR);   /* LVGL draws it even unfocused */
+            lv_obj_remove_state(o, LV_STATE_FOCUSED);
+        }
+    }
+}
+
+static void field_cb(lv_event_t *e)
+{
+    form_focus(lv_event_get_user_data(e), lv_event_get_target(e));
+}
+
+/* ---- Steppers: a number, a choice or on/off, changed with - and +, saved at once ---- */
+
+static void stepper_show(stepper_t *st)
+{
+    char v[48], text[64];
+    if (settings_get_value(st->def->key, v, sizeof(v), false) != ESP_OK) {
+        v[0] = '\0';
+    }
+    snprintf(text, sizeof(text), "%s%s", v[0] ? v : "-",
+             st->def->type == SETTING_INT && st->def->unit ? st->def->unit : "");
+    lv_label_set_text(st->value, text);
+}
+
+static void stepper_cb(lv_event_t *e)
+{
+    stepper_t *st = lv_event_get_user_data(e);
+    const setting_def_t *d = st->def;
+    const bool up = lv_obj_get_index(lv_event_get_target(e)) > 1;   /* children: title, -, value, + */
+    int32_t v = settings_get_int(d->key, d->def_int);
+    if (d->type == SETTING_BOOL) {
+        v = !v;
+    } else if (d->type == SETTING_ENUM) {
+        v = up ? (v >= d->max ? d->min : v + 1) : (v <= d->min ? d->max : v - 1);    /* wraps */
+    } else {
+        const int32_t step = d->step > 0 ? d->step : 1;
+        v += up ? step : -step;
+        v = v < d->min ? d->min : v > d->max ? d->max : v;
+    }
+    char next[16];
+    snprintf(next, sizeof(next), "%ld", (long)v);
+    settings_set_value(d->key, next);
+    stepper_show(st);
+}
+
+static void stepper(lv_obj_t *row, stepper_t *st)
+{
+    lv_obj_t *g = ui_row(row);
+    lv_obj_set_width(g, LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_gap(g, 10, 0);
+    ui_label(g, &g_st.text_muted, label_of(st->def));
+    lv_obj_t *minus = ui_button(g, 56, 56, &g_st.btn);
+    big_symbol(minus, "-");
+    lv_obj_add_event_cb(minus, stepper_cb, LV_EVENT_CLICKED, st);
+    st->value = ui_label(g, &g_st.text_strong, "");
+    lv_obj_set_width(st->value, st->def->type == SETTING_ENUM ? 160 : 96);
+    lv_obj_set_style_text_align(st->value, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_t *plus = ui_button(g, 56, 56, &g_st.btn);
+    big_symbol(plus, "+");
+    lv_obj_add_event_cb(plus, stepper_cb, LV_EVENT_CLICKED, st);
+}
+
+/* ---- Keyboard ---- */
+
+/* Full keyboard for addresses, passwords and ids. 5 rows; index comments are for the widths. */
+static const char *const KB_LOWER[] = {
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "Del", "\n",     /* 0-10 */
+    "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "\n",            /* 11-20 */
+    "a", "s", "d", "f", "g", "h", "j", "k", "l", "@", "\n",            /* 21-30 */
+    "ABC", "z", "x", "c", "v", "b", "n", "m", ".", "_", "-", "\n",     /* 31-41 */
+    "+", " ", "Save", "",                                              /* 42-44 */
+};
+static const char *const KB_UPPER[] = {
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "Del", "\n",
+    "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "\n",
+    "A", "S", "D", "F", "G", "H", "J", "K", "L", "@", "\n",
+    "abc", "Z", "X", "C", "V", "B", "N", "M", ".", "_", "-", "\n",
+    "+", " ", "Save", "",
+};
+
+static void kb_set_map(lv_obj_t *kb, bool upper)
+{
+    lv_buttonmatrix_set_map(kb, upper ? KB_UPPER : KB_LOWER);
+    lv_buttonmatrix_set_button_width(kb, 10, 2);    /* Del */
+    lv_buttonmatrix_set_button_width(kb, 31, 2);    /* ABC / abc */
+    lv_buttonmatrix_set_button_width(kb, 43, 6);    /* space */
+    lv_buttonmatrix_set_button_width(kb, 44, 3);    /* Save */
+}
+
+static void form_save(form_t *f);
+
+static void form_key_cb(lv_event_t *e)
+{
+    form_t *f = lv_event_get_user_data(e);
+    lv_obj_t *kb = lv_event_get_target(e);
+    const uint32_t id = lv_buttonmatrix_get_selected_button(kb);
+    const char *t = id == LV_BUTTONMATRIX_BUTTON_NONE ? NULL : lv_buttonmatrix_get_button_text(kb, id);
     if (!t) {
         return;
     }
-    if (strcmp(t, "Del") == 0) {
-        lv_textarea_delete_char(s_ta);
-    } else if (strcmp(t, "Search") == 0) {
-        start_search();
-    } else {
-        lv_textarea_add_text(s_ta, t);
+    if (strcmp(t, "ABC") == 0 || strcmp(t, "abc") == 0) {
+        f->upper = !f->upper;
+        kb_set_map(kb, f->upper);
+    } else if (strcmp(t, "Save") == 0) {
+        form_save(f);
+    } else if (f->target) {
+        if (strcmp(t, "Del") == 0) {
+            lv_textarea_delete_char(f->target);
+        } else {
+            lv_textarea_add_text(f->target, t);
+        }
+        lv_obj_add_state(f->target, LV_STATE_FOCUSED);   /* the key press may have taken it */
     }
 }
 
-static void search_cb(lv_event_t *e)
+/* ---- Load, save, clear, import ---- */
+
+static void form_load(form_t *f)
+{
+    for (int i = 0; i < f->nfields; i++) {
+        const setting_def_t *d = f->fdefs[i];
+        if (d->flags & SETTING_SECRET) {
+            lv_textarea_set_text(f->fields[i], "");
+            lv_textarea_set_placeholder_text(f->fields[i], settings_is_set(d->key)
+                                             ? "Saved. Type a new one to replace it."
+                                             : d->hint ? d->hint : "");
+        } else {
+            char v[400] = "";
+            settings_get_value(d->key, v, sizeof(v), true);
+            lv_textarea_set_text(f->fields[i], v);
+        }
+    }
+    for (int i = 0; i < f->nsteps; i++) {
+        stepper_show(&f->steps[i]);
+    }
+    if (f->nfields) {
+        form_focus(f, f->fields[0]);        /* tap another field to change it */
+    }
+}
+
+static void form_save(form_t *f)
+{
+    char text[FORM_FIELDS][400];
+    for (int i = 0; i < f->nfields; i++) {
+        const setting_def_t *d = f->fdefs[i];
+        field_text(f->fields[i], text[i], sizeof(text[i]));
+        const bool keep_secret = (d->flags & SETTING_SECRET) && !text[i][0];
+        char msg[96];
+        if ((d->flags & SETTING_REQUIRED) && !text[i][0] && !(keep_secret && settings_is_set(d->key))) {
+            snprintf(msg, sizeof(msg), "Type the %s.", label_of(d));
+            form_msg(f, msg);
+            form_focus(f, f->fields[i]);
+            return;
+        }
+        const char *refused = keep_secret || !f->pg->check ? NULL : f->pg->check(d->key, text[i]);
+        if (refused) {
+            form_msg(f, refused);
+            form_focus(f, f->fields[i]);
+            return;
+        }
+    }
+    /* Secrets first, so a service woken by the other changes finds them in place. */
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < f->nfields; i++) {
+            const setting_def_t *d = f->fdefs[i];
+            const bool secret = (d->flags & SETTING_SECRET) != 0;
+            if (secret != (pass == 0) || (secret && !text[i][0])) {
+                continue;
+            }
+            char now[400] = "";
+            settings_get_value(d->key, now, sizeof(now), true);
+            if (strcmp(now, text[i]) == 0) {
+                continue;
+            }
+            if (settings_set_value(d->key, text[i]) != ESP_OK) {
+                char msg[96];
+                snprintf(msg, sizeof(msg), "%s not accepted.", label_of(d));
+                form_msg(f, msg);
+                form_focus(f, f->fields[i]);
+                return;
+            }
+        }
+    }
+    form_load(f);
+    form_msg(f, f->pg->saved ? f->pg->saved() : "Saved.");
+}
+
+static void form_save_cb(lv_event_t *e)
+{
+    form_save(lv_event_get_user_data(e));
+}
+
+static void form_clear_cb(lv_event_t *e)
+{
+    form_t *f = lv_event_get_user_data(e);
+    for (const char *const *k = f->pg->clear_keys; k && *k; k++) {
+        settings_unset(*k);
+    }
+    form_load(f);
+    form_msg(f, f->pg->cleared ? f->pg->cleared : "Cleared.");
+}
+
+/* Import DESK.CFG from the uSD card. One file may set several widgets' settings. */
+static void form_import_cb(lv_event_t *e)
+{
+    form_t *f = lv_event_get_user_data(e);
+    char msg[96] = "Import is not available.";
+    if (s_host.import_sd_config) {
+        s_host.import_sd_config(msg, sizeof(msg));
+    }
+    form_load(f);
+    form_msg(f, msg);
+}
+
+/* ---- Building a sheet from a settings group ---- */
+
+static void form_label(lv_obj_t *col, const char *text, int32_t y)
+{
+    lv_obj_t *l = ui_label(col, &g_st.small_muted, text);
+    lv_obj_set_pos(l, 0, y);
+}
+
+static lv_obj_t *form_button(lv_obj_t *row, int32_t w, bool primary, const char *text, lv_event_cb_t cb,
+                             void *user_data)
+{
+    lv_obj_t *b = ui_button(row, w, 56, primary ? &g_st.btn_primary : &g_st.btn);
+    ui_label(b, primary ? &g_st.badge_text : &g_st.text_strong, text);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, user_data);
+    return b;
+}
+
+static lv_obj_t *form_row(lv_obj_t *col, int32_t y)
+{
+    lv_obj_t *r = ui_row(col);
+    lv_obj_set_pos(r, 0, y);
+    lv_obj_set_width(r, FORM_W);
+    lv_obj_set_style_pad_gap(r, 12, 0);
+    return r;
+}
+
+static form_t *build_form(const ui_widget_t *w)
+{
+    const ui_settings_page_t *pg = w->settings;
+    const settings_group_t *g = settings_group_find(pg->group);
+    form_t *f = calloc(1, sizeof(*f));
+    if (!f) {
+        return NULL;
+    }
+    f->pg = pg;
+    f->sheet = ui_sheet_create(pg->title ? pg->title : w->title);
+
+    /* Left column; scrolls if a group has more than fits. */
+    lv_obj_t *col = plain_box(f->sheet);
+    lv_obj_set_pos(col, MARGIN, FORM_TOP);
+    lv_obj_set_size(col, FORM_W, SCREEN_H - FORM_TOP);
+    lv_obj_add_flag(col, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollbar_mode(col, LV_SCROLLBAR_MODE_AUTO);
+
+    int32_t y = 0;
+    for (size_t i = 0; g && i < g->count; i++) {
+        const setting_def_t *d = &g->defs[i];
+        if ((d->flags & SETTING_HIDDEN) || d->type != SETTING_STR || f->nfields >= FORM_FIELDS) {
+            continue;
+        }
+        form_label(col, label_of(d), y);
+        lv_obj_t *ta = ui_text_field(col);
+        lv_obj_set_pos(ta, 0, y + 24);
+        lv_obj_set_size(ta, FORM_W, 60);
+        lv_textarea_set_max_length(ta, (uint32_t)d->max);
+        if (d->flags & SETTING_SECRET) {
+            lv_textarea_set_password_bullet(ta, "*");
+            lv_textarea_set_password_mode(ta, true);
+        } else if (d->hint) {
+            lv_textarea_set_placeholder_text(ta, d->hint);
+        }
+        lv_obj_add_event_cb(ta, field_cb, LV_EVENT_CLICKED, f);
+        f->fdefs[f->nfields] = d;
+        f->fields[f->nfields++] = ta;
+        y += 96;
+    }
+
+    if (pg->info) {
+        form_label(col, pg->info_label ? pg->info_label : "", y);
+        f->info = ui_one_line(col, &g_st.text_strong, "");
+        lv_obj_set_pos(f->info, 0, y + 24);
+        y += 56;
+    }
+    if (pg->help) {
+        lv_obj_t *help = ui_label(col, &g_st.small_muted, pg->help);
+        lv_label_set_long_mode(help, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_pos(help, 0, y);
+        lv_obj_set_width(help, FORM_W);
+        lv_obj_update_layout(help);
+        y += lv_obj_get_height(help) + 2;
+    }
+
+    f->status = ui_one_line(col, &g_st.small_muted, "");
+    lv_obj_set_pos(f->status, 0, y);
+    y += 30;
+
+    lv_obj_t *steps = NULL;
+    for (size_t i = 0; g && i < g->count; i++) {
+        const setting_def_t *d = &g->defs[i];
+        if ((d->flags & SETTING_HIDDEN) || d->type == SETTING_STR || f->nsteps >= FORM_STEPS) {
+            continue;
+        }
+        if (!steps) {
+            steps = form_row(col, y);
+            lv_obj_set_flex_flow(steps, LV_FLEX_FLOW_ROW_WRAP);
+            lv_obj_set_style_pad_gap(steps, 28, 0);
+            lv_obj_set_style_pad_row(steps, 12, 0);
+        }
+        f->steps[f->nsteps].def = d;
+        stepper(steps, &f->steps[f->nsteps++]);
+    }
+    if (steps) {
+        lv_obj_update_layout(steps);
+        y += lv_obj_get_height(steps) + 12;
+    }
+
+    lv_obj_t *btns = form_row(col, y);
+    if (f->nfields) {
+        form_button(btns, 160, true, "Save", form_save_cb, f);
+    }
+    if (pg->sd_import) {
+        form_button(btns, 300, false, "Import from SD card", form_import_cb, f);
+    }
+    if (pg->clear_label && pg->clear_keys) {
+        form_button(btns, 260, false, pg->clear_label, form_clear_cb, f);
+    }
+
+    if (f->nfields) {
+        lv_obj_t *kb = lv_buttonmatrix_create(f->sheet);
+        lv_obj_set_pos(kb, 820, MARGIN);
+        lv_obj_set_size(kb, SCREEN_W - 820 - MARGIN, SCREEN_H - 2 * MARGIN);
+        lv_obj_remove_flag(kb, LV_OBJ_FLAG_CLICK_FOCUSABLE);   /* keep the field focused */
+        kb_set_map(kb, false);
+        ui_keyboard_style(kb);
+        lv_obj_add_event_cb(kb, form_key_cb, LV_EVENT_VALUE_CHANGED, f);
+        f->kb = kb;
+    }
+    return f;
+}
+
+static void open_page(int idx)
+{
+    if (idx < 0 || idx >= s_page_n) {
+        return;
+    }
+    const ui_settings_page_t *pg = s_pages[idx].w->settings;
+    if (pg->open) {
+        pg->open();
+        return;
+    }
+    form_t *f = s_pages[idx].form;
+    if (!f) {
+        return;
+    }
+    f->msg_until = 0;
+    f->upper = false;
+    if (f->kb) {
+        kb_set_map(f->kb, false);
+    }
+    form_load(f);
+    form_status_refresh(f);
+    ui_sheet_open(f->sheet);
+}
+
+/* Card values and statuses, also refreshed by a timer while a sheet is open. */
+static void pages_refresh(void)
+{
+    for (int i = 0; i < s_page_n; i++) {
+        const ui_settings_page_t *pg = s_pages[i].w->settings;
+        char v[96] = "";
+        const bool set_up = pg->summary ? pg->summary(v, sizeof(v)) : true;
+        lv_label_set_text(s_pages[i].value, v);
+        lv_label_set_text(s_pages[i].btn_label, set_up ? (pg->button ? pg->button : "Change")
+                                                       : (pg->button_new ? pg->button_new : "Set up"));
+        v[0] = '\0';
+        if (pg->status) {
+            pg->status(v, sizeof(v));
+        }
+        lv_label_set_text(s_pages[i].status, v);
+    }
+}
+
+static void refresh_timer_cb(lv_timer_t *t)
+{
+    (void)t;
+    if (sheet_visible(s_settings)) {
+        pages_refresh();
+    }
+    for (int i = 0; i < s_page_n; i++) {
+        if (s_pages[i].form && sheet_visible(s_pages[i].form->sheet)) {
+            form_status_refresh(s_pages[i].form);
+        }
+    }
+    if (sheet_visible(s_widgets) && s_widgets_msg_until) {
+        widgets_refresh();
+    }
+}
+
+/* ============================================================ Widgets sheet == */
+
+static void widgets_msg(const char *text)
+{
+    lv_label_set_text(s_widgets_msg, text);
+    s_widgets_msg_until = lv_tick_get() + MSG_SHOW_MS;
+}
+
+static void widgets_refresh(void)
+{
+    const int n = ui_widget_count() < WIDGETS_MAX ? ui_widget_count() : WIDGETS_MAX;
+    for (int i = 0; i < n; i++) {
+        const bool on = ui_layout_enabled(i);
+        lv_obj_remove_style(s_wrows[i].btn, &g_st.btn, 0);
+        lv_obj_remove_style(s_wrows[i].btn, &g_st.btn_primary, 0);
+        lv_obj_add_style(s_wrows[i].btn, on ? &g_st.btn_primary : &g_st.btn, 0);
+        lv_obj_remove_style(s_wrows[i].btn_label, &g_st.badge_text, 0);
+        lv_obj_remove_style(s_wrows[i].btn_label, &g_st.text_strong, 0);
+        lv_obj_add_style(s_wrows[i].btn_label, on ? &g_st.badge_text : &g_st.text_strong, 0);
+        lv_label_set_text(s_wrows[i].btn_label, on ? "On the dashboard" : "Hidden");
+        lv_obj_set_style_opa(s_wrows[i].card, on ? LV_OPA_COVER : LV_OPA_70, 0);
+    }
+    if (s_widgets_msg_until && lv_tick_get() - s_widgets_msg_until < 0x80000000u) {
+        s_widgets_msg_until = 0;
+    }
+    if (!s_widgets_msg_until) {
+        lv_label_set_text(s_widgets_msg,
+                          "To move a widget, hold its top-right corner on the dashboard until the ring "
+                          "fills, then drag it. Hold it at the screen edge to take it to another page.");
+    }
+}
+
+static void widget_toggle_cb(lv_event_t *e)
+{
+    const int i = (int)(intptr_t)lv_event_get_user_data(e);
+    const bool on = !ui_layout_enabled(i);
+    if (!ui_layout_set_enabled(i, on)) {
+        widgets_msg(on ? "No room for another page." : "One widget has to stay on the dashboard.");
+    }
+    widgets_refresh();
+}
+
+static void widgets_reset_cb(lv_event_t *e)
 {
     (void)e;
-    start_search();
+    ui_layout_reset();
+    widgets_msg("Every widget is back in its original place.");
+    widgets_refresh();
 }
 
-static void back_cb(lv_event_t *e)
+static void build_widgets_in(lv_obj_t *s);
+
+static void build_widgets(void)
 {
-    (void)e;
-    sheet_hide(s_location);
-    ui_settings_open();
+    lv_obj_t *s = ui_sheet_create("DASHBOARD WIDGETS");
+    build_widgets_in(s);
 }
 
-/* "Göteborg, Västra Götaland, Sweden". Always with the country, so similar names can be told apart. */
-static void place_text(const weather_place_t *p, char *out, size_t n)
+static void build_widgets_in(lv_obj_t *s)
 {
-    size_t k = (size_t)snprintf(out, n, "%s", p->name);
-    if (p->region[0] && strcmp(p->region, p->name) != 0 && k < n) {
-        k += (size_t)snprintf(out + k, n - k, ", %s", p->region);
+    s_widgets = s;
+
+    lv_obj_t *row = ui_row(s);
+    lv_obj_set_pos(row, MARGIN, MARGIN + 88);
+    lv_obj_set_size(row, SCREEN_W - 2 * MARGIN, 220);
+    lv_obj_set_style_pad_gap(row, 16, 0);
+
+    const int n = ui_widget_count() < WIDGETS_MAX ? ui_widget_count() : WIDGETS_MAX;
+    for (int i = 0; i < n; i++) {
+        lv_obj_t *c = card(row);
+        lv_obj_set_flex_grow(c, 1);
+        lv_obj_set_width(c, 0);
+        lv_obj_set_height(c, lv_pct(100));
+        lv_obj_set_style_pad_gap(c, 8, 0);
+        ui_label(c, &g_st.heading, ui_widget_title(i));
+        lv_obj_t *d = ui_label(c, &g_st.text_muted, ui_widget_description(i));
+        lv_label_set_long_mode(d, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_width(d, lv_pct(100));
+        lv_obj_set_flex_grow(d, 1);
+
+        lv_obj_t *b = ui_button(c, lv_pct(100), 56, &g_st.btn_primary);
+        s_wrows[i].btn_label = ui_label(b, &g_st.badge_text, "");
+        lv_obj_add_event_cb(b, widget_toggle_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        s_wrows[i].card = c;
+        s_wrows[i].btn = b;
     }
-    if (p->country[0] && k < n) {
-        snprintf(out + k, n - k, ", %s", p->country);
-    }
+
+    lv_obj_t *bottom = ui_row(s);
+    lv_obj_set_pos(bottom, MARGIN, MARGIN + 88 + 220 + 24);
+    lv_obj_set_width(bottom, SCREEN_W - 2 * MARGIN);
+    lv_obj_set_style_pad_gap(bottom, 24, 0);
+    lv_obj_set_flex_align(bottom, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    lv_obj_t *reset = ui_button(bottom, 260, 56, &g_st.btn);
+    ui_label(reset, &g_st.text_strong, "Reset layout");
+    lv_obj_add_event_cb(reset, widgets_reset_cb, LV_EVENT_CLICKED, NULL);
+
+    s_widgets_msg = ui_label(bottom, &g_st.text_muted, "");
+    lv_label_set_long_mode(s_widgets_msg, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_flex_grow(s_widgets_msg, 1);
 }
 
-/* Results come back here with the LVGL lock held (see ui_host_t). */
-static void search_done(bool ok, const weather_place_t *places, size_t count)
+static void open_widgets(void)
 {
-    clear_results();
-    s_place_n = 0;
-    if (!ok || !places) {
-        set_status("Search failed. Check the Wi-Fi connection and try again.");
-        return;
-    }
-    if (count > PLACE_LIST_MAX) {
-        count = PLACE_LIST_MAX;
-    }
-    memcpy(s_places, places, count * sizeof(s_places[0]));
-    s_place_n = count;
-    if (count == 0) {
-        set_status("No places found. Check the spelling.");
-        return;
-    }
-    set_status("Tap a place");
-
-    for (size_t i = 0; i < count; i++) {
-        char label[120];
-        place_text(&s_places[i], label, sizeof(label));
-        lv_obj_t *b = button(s_results, lv_pct(100), 56, &g_st.btn);
-        lv_obj_set_flex_align(b, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_hor(b, 20, 0);
-        one_line(b, &g_st.text, label);
-        lv_obj_add_event_cb(b, pick_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-    }
+    s_widgets_msg_until = 0;
+    widgets_refresh();
+    ui_sheet_open(s_widgets);
 }
 
-static void start_search(void)
+static void dashboard_refresh(void)
 {
-    char q[QUERY_MAX];
-    snprintf(q, sizeof(q), "%s", lv_textarea_get_text(s_ta));
-    char *s = q;
-    while (*s == ' ') s++;
-    memmove(q, s, strlen(s) + 1);
-    size_t l = strlen(q);
-    while (l > 0 && q[l - 1] == ' ') q[--l] = '\0';
-
-    if (strlen(q) < 2) {
-        set_status("Type at least two letters.");
-        return;
-    }
-    clear_results();
-    set_status("Searching...");
-    s_host.search_places(q, search_done);
-}
-
-static void pick_cb(lv_event_t *e)
-{
-    const size_t i = (size_t)(intptr_t)lv_event_get_user_data(e);
-    if (i >= s_place_n) {
-        return;
-    }
-    s_host.select_place(&s_places[i]);
-    sheet_hide(s_location);
-    ui_settings_open();
-}
-
-static void build_location(lv_obj_t *s)
-{
-    lv_obj_t *back = button(s, 64, 64, &g_st.btn);
-    lv_obj_set_pos(back, MARGIN, MARGIN);
-    ui_icon(back, &g_st.btn_icon, false, IC_CHEVRON_LEFT);
-    lv_obj_add_event_cb(back, back_cb, LV_EVENT_CLICKED, NULL);
-
-    lv_obj_t *title = ui_label(s, &g_st.heading, "FIND A PLACE");
-    lv_obj_set_pos(title, MARGIN + 84, MARGIN + 22);
-
-    s_ta = lv_textarea_create(s);
-    lv_obj_set_pos(s_ta, MARGIN, 108);
-    lv_obj_set_size(s_ta, 640, 64);
-    lv_textarea_set_one_line(s_ta, true);
-    lv_textarea_set_placeholder_text(s_ta, "City or town");
-    lv_obj_add_style(s_ta, &g_st.card, LV_PART_MAIN);
-    lv_obj_set_style_pad_hor(s_ta, 20, LV_PART_MAIN);
-    lv_obj_set_style_pad_ver(s_ta, 12, LV_PART_MAIN);
-    lv_obj_add_style(s_ta, &g_st.text, 0);
-    lv_obj_add_style(s_ta, &g_st.text_muted, LV_PART_TEXTAREA_PLACEHOLDER);
-    lv_obj_add_style(s_ta, &g_st.colon, LV_PART_CURSOR);
-
-    lv_obj_t *go = button(s, 120, 64, &g_st.btn_primary);
-    lv_obj_set_pos(go, 700, 108);
-    ui_icon(go, &g_st.btn_primary_icon, false, IC_SEARCH);
-    lv_obj_add_event_cb(go, search_cb, LV_EVENT_CLICKED, NULL);
-
-    s_status = one_line(s, &g_st.small_muted, "");
-    lv_obj_set_pos(s_status, MARGIN, 192);
-    lv_obj_set_width(s_status, 760);
-
-    s_results = plain_box(s);
-    lv_obj_add_flag(s_results, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_scrollbar_mode(s_results, LV_SCROLLBAR_MODE_AUTO);
-    lv_obj_add_style(s_results, &g_st.divider, LV_PART_SCROLLBAR);
-    lv_obj_set_pos(s_results, MARGIN, 228);
-    lv_obj_set_size(s_results, 760, 228);
-    lv_obj_set_flex_flow(s_results, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_gap(s_results, 8, 0);
-
-    /* On-screen keyboard. Rows are 11 units wide: Del is 2, the space bar 8, Search 3. */
-    static const char *const KB_MAP[] = {
-        "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "å", "\n",
-        "a", "s", "d", "f", "g", "h", "j", "k", "l", "ö", "ä", "\n",
-        "z", "x", "c", "v", "b", "n", "m", "-", ".", "Del", "\n",
-        " ", "Search", "",
-    };
-    s_kb = lv_buttonmatrix_create(s);
-    lv_obj_set_pos(s_kb, 820, MARGIN);
-    lv_obj_set_size(s_kb, SCREEN_W - 820 - MARGIN, SCREEN_H - 2 * MARGIN);
-    lv_buttonmatrix_set_map(s_kb, KB_MAP);
-    lv_buttonmatrix_set_button_width(s_kb, 31, 2);      /* Del */
-    lv_buttonmatrix_set_button_width(s_kb, 32, 8);      /* space */
-    lv_buttonmatrix_set_button_width(s_kb, 33, 3);      /* Search */
-    lv_obj_set_style_bg_opa(s_kb, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(s_kb, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(s_kb, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_row(s_kb, 8, LV_PART_MAIN);
-    lv_obj_set_style_pad_column(s_kb, 8, LV_PART_MAIN);
-    lv_obj_add_style(s_kb, &g_st.btn, LV_PART_ITEMS);
-    lv_obj_set_style_border_width(s_kb, 0, LV_PART_ITEMS);
-    lv_obj_set_style_shadow_width(s_kb, 0, LV_PART_ITEMS);
-    lv_obj_add_style(s_kb, &g_st.text_strong, LV_PART_ITEMS);
-    lv_obj_add_event_cb(s_kb, key_cb, LV_EVENT_VALUE_CHANGED, NULL);
-}
-
-static void open_location(const char *query)
-{
-    sheet_hide(s_settings);
-    sheet_show(s_location);
-    if (query) {
-        lv_textarea_set_text(s_ta, query);
-    }
-    clear_results();
-    set_status("Type a city, then tap search.");
-    if (query && query[0]) {
-        start_search();
-    }
+    const int on = ui_layout_enabled_count();
+    const int pages = ui_page_count();
+    char v[64];
+    snprintf(v, sizeof(v), "%d of %d widgets, %d page%s", on, ui_widget_count(), pages, pages == 1 ? "" : "s");
+    lv_label_set_text(s_dash_value, v);
 }
 
 /* ================================================================== Public == */
 
 lv_obj_t *ui_settings_button_create(lv_obj_t *parent)
 {
-    lv_obj_t *b = button(parent, 56, 56, &g_st.btn);
+    lv_obj_t *b = ui_button(parent, 56, 56, &g_st.btn);
     lv_obj_align(b, LV_ALIGN_RIGHT_MID, -MARGIN - 4, -4);
     ui_icon(b, &g_st.icon_ui_s, false, IC_SETTINGS);
     lv_obj_add_event_cb(b, open_settings_cb, LV_EVENT_CLICKED, NULL);
@@ -496,11 +981,24 @@ lv_obj_t *ui_settings_button_create(lv_obj_t *parent)
 
 void ui_settings_init(lv_obj_t *screen)
 {
-    s_settings = sheet_create(screen);
-    build_settings(s_settings);
+    s_screen = screen;
+    s_page_n = 0;
+    for (int i = 0; i < ui_widget_n() && s_page_n < MAX_PAGES; i++) {
+        const ui_widget_t *w = ui_widget_at(i);
+        if (w->settings) {
+            s_pages[s_page_n++].w = w;
+        }
+    }
 
-    s_location = sheet_create(screen);
-    build_location(s_location);
+    s_settings = sheet_new();
+    build_settings(s_settings);
+    for (int i = 0; i < s_page_n; i++) {
+        if (!s_pages[i].w->settings->open) {
+            s_pages[i].form = build_form(s_pages[i].w);
+        }
+    }
+    build_widgets();
+    lv_timer_create(refresh_timer_cb, 1000, NULL);
 }
 
 void ui_settings_refresh(void)
@@ -517,31 +1015,37 @@ void ui_settings_refresh(void)
         lv_obj_set_style_border_color(s_tiles[i], C(sel ? t->accent : t->divider), 0);
     }
 
-    const int b = s_host.get_brightness();
+    const int b = (int)settings_get_int("display.brightness", 60);
     lv_bar_set_value(s_bar, b, LV_ANIM_OFF);
     char text[16];
     snprintf(text, sizeof(text), "%d %%", b);
     lv_label_set_text(s_bright_value, text);
 
-    char place[96];
-    s_host.get_location(place, sizeof(place));
-    lv_label_set_text(s_loc_label, place[0] ? place : "Not set");
+    pages_refresh();
+    dashboard_refresh();
+    if (sheet_visible(s_widgets)) {
+        widgets_refresh();
+    }
 }
 
 void ui_settings_open(void)
 {
     ui_settings_refresh();
-    sheet_hide(s_location);
-    sheet_show(s_settings);
+    ui_sheet_open(s_settings);
 }
 
-void ui_location_open(const char *query)
+bool ui_settings_page_open(const char *widget)
 {
-    open_location(query);
+    for (int i = 0; i < s_page_n; i++) {
+        if (strcmp(s_pages[i].w->name, widget) == 0) {
+            open_page(i);
+            return true;
+        }
+    }
+    return false;
 }
 
-void ui_close_sheets(void)
+void ui_widgets_open(void)
 {
-    sheet_hide(s_settings);
-    sheet_hide(s_location);
+    open_widgets();
 }

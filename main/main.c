@@ -3,28 +3,28 @@
 #include "audio.h"
 #include "board.h"
 #include "console.h"
-#include "mail.h"
+#include "core_settings.h"
 #include "net.h"
-#include "news.h"
+#include "sd_config.h"
 #include "sdcard.h"
 #include "settings.h"
-#include "spotify.h"
 #include "ui_bridge.h"
-#include "weather.h"
+#include "ui_widget.h"
 
 static const char *TAG = "desk";
 
 static void on_display_setting(const char *key, void *ctx)
 {
     if (board_has_display()) {
-        settings_t cfg;
-        settings_get(&cfg);
+        core_cfg_t cfg;
+        core_settings(&cfg);
         board_backlight_set(cfg.brightness);
     }
 }
 
 void app_main(void)
 {
+    /* Every settings group (core, network, the widgets built in) registered itself before this. */
     ESP_ERROR_CHECK(settings_init());
     ESP_ERROR_CHECK(settings_add_listener("display.", on_display_setting, NULL));
     ESP_ERROR_CHECK(board_init());   /* a missing display is not an error */
@@ -33,9 +33,12 @@ void app_main(void)
     esp_err_t err = sdcard_mount();
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "No uSD card (%s); insert one and run 'sd mount'", esp_err_to_name(err));
+    } else {
+        /* One-time import of DESK.CFG (e.g. Spotify credentials) before the widgets start. */
+        sd_config_import(NULL, NULL);
     }
 
-    /* Optional peripherals and data modules: failures are logged and the rest keeps running. */
+    /* Optional peripherals and the widgets' services: failures are logged and the rest keeps running. */
     err = audio_init(board_i2c_bus());
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Audio unavailable: %s", esp_err_to_name(err));
@@ -46,23 +49,12 @@ void app_main(void)
         ESP_LOGE(TAG, "Network unavailable: %s", esp_err_to_name(err));
     }
 
-    /* The data modules run headless; the UI only subscribes to their events. */
-    if (weather_init() != ESP_OK) {
-        ESP_LOGE(TAG, "Weather module failed to start");
-    }
-    if (news_init() != ESP_OK) {
-        ESP_LOGE(TAG, "News module failed to start");
-    }
-    if (mail_init() != ESP_OK) {
-        ESP_LOGE(TAG, "Mail module failed to start");
-    }
-    if (spotify_init() != ESP_OK) {
-        ESP_LOGE(TAG, "Spotify module failed to start");
-    }
+    /* Data services run headless too; the cards show their data once the UI exists. */
+    ui_widgets_start();
 
     if (board_has_display()) {
-        settings_t cfg;
-        settings_get(&cfg);
+        core_cfg_t cfg;
+        core_settings(&cfg);
         ui_bridge_start();
         /* Backlight on only after the first frame is ready. */
         board_backlight_set(cfg.brightness);

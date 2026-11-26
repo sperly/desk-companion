@@ -6,7 +6,12 @@ Uses the Authorization Code flow with PKCE, so there is no client secret anywher
 The device only stores the Client ID and the refresh token it gets from this script.
 
     python3 tools/spotify_login.py <client_id>            # prints the device console commands
+    python3 tools/spotify_login.py <client_id> --sd /media/SDCARD   # writes DESK.CFG to the card
+    python3 tools/spotify_login.py <client_id> --sd       # writes DESK.CFG to this folder
     python3 tools/spotify_login.py <client_id> --sim      # writes the simulator settings
+
+With --sd, put the card in the device and tap Settings > Spotify > Import from SD card
+(or reboot, or run 'sd import' on the console). The device deletes DESK.CFG after importing.
 
 Before running: create an app at https://developer.spotify.com/dashboard, add the
 redirect URI http://127.0.0.1:8888/callback to it, and note the Client ID.
@@ -129,10 +134,38 @@ def write_sim_nvs(client_id: str, refresh: str) -> None:
     print(f"Saved to {SIM_NVS}. Restart the simulator to load them.")
 
 
+def write_desk_cfg(folder: str, client_id: str, refresh: str) -> None:
+    """Write the Spotify lines of DESK.CFG, the one-time import the device reads from the uSD card.
+
+    An existing DESK.CFG keeps its other lines (mail settings, for example); only the
+    spotify.client_id and spotify.refresh_token lines are replaced.
+    """
+    if not os.path.isdir(folder):
+        sys.exit(f"{folder} is not a folder (give the mounted uSD card, or nothing for this folder).")
+    path = os.path.join(folder, "DESK.CFG")
+    ours = {"spotify.client_id": client_id, "spotify.refresh_token": refresh}
+    kept = []
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            for line in f.read().splitlines():
+                if line.split("=", 1)[0].strip() not in ours:
+                    kept.append(line)
+    else:
+        kept.append("# DeskCompanion settings, imported once and then deleted by the device")
+    lines = kept + [f"{k}={v}" for k, v in ours.items()]
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # the token is a secret
+    with os.fdopen(fd, "w", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    os.chmod(path, 0o600)       # also when the file existed with wider permissions
+    print(f"Wrote the Spotify lines to {path}.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Get a Spotify refresh token (PKCE) for DeskCompanion.")
     parser.add_argument("client_id", nargs="?", default="", help="Spotify app Client ID")
     parser.add_argument("--sim", action="store_true", help="store the settings for the PC simulator")
+    parser.add_argument("--sd", nargs="?", const=".", metavar="FOLDER",
+                        help="write DESK.CFG for the uSD card into FOLDER (default: this folder)")
     args = parser.parse_args()
 
     client_id = args.client_id or os.environ.get("SPOTIFY_CLIENT_ID", "")
@@ -168,6 +201,11 @@ def main() -> None:
     if args.sim:
         write_sim_nvs(client_id, refresh)
         print("Now run: make -C tools/simulator run")
+        return
+    if args.sd:
+        write_desk_cfg(args.sd, client_id, refresh)
+        print("Copy it to the root of the uSD card if it is not there already, put the card in the")
+        print("device and tap Settings > Spotify > Import from SD card. Do not share the file.")
         return
 
     print("\nLogin OK. Set these in the device console (serial):\n")

@@ -158,7 +158,7 @@ All "Assumed" pins must be checked against the Guition schematic (the PDF in the
 | U-T2 | Themes are data: a const table in `components/ui/ui_theme.c`. All widgets use shared `lv_style_t`s that `ui_theme_apply()` rewrites in place, so adding a theme means adding one table row. | Implemented |
 | U-T3 | Themes: Midnight (dark blue), Daylight (light, dark flaps), Amber (monospace, departure-board style, low glare for the evening), Aurora (violet gradient, glass cards), Paper (flat, high contrast), Clockwork (steampunk: brass and leather, serif type, rounded rivet-edged cards), Matrix (green phosphor on black, monospace, sharp edges). | Implemented, awaiting design feedback |
 | U-T4 | Text uses Noto Sans / Noto Sans Mono / Noto Serif (SIL OFL) so Swedish characters render; icons use Material Icons (Apache 2.0) and Weather Icons (SIL OFL). Fonts are TrueType files embedded in flash and rendered by LVGL Tiny TTF. Licences: `components/ui/fonts/LICENSES.md`. | Implemented |
-| U-T5 | The design can be reviewed without hardware: `make -C tools/preview shots` renders every theme and page to `tools/preview/out/*.png` with mock data, using the same UI code as the firmware. | Implemented |
+| U-T5 | The design can be reviewed without hardware: `make -C tools/simulator shots` renders every theme, page and settings sheet to `tools/simulator/shots/*.png` with each widget's mock data (`widgets/<name>/preview.c`), using the same UI code as the firmware. | Implemented |
 | U-T6 | The full app runs on a PC: `make -C tools/simulator run` starts the real UI and the real data modules (weather, news, mail, settings) in an SDL window at the device size (1920 x 480), with mouse input as touch. It uses the internet and stores settings in `tools/simulator/sim_nvs.txt`. Spotify runs the same module as the device (login: see 4.3). Audio is printed, not played. | Implemented, first run verified (live weather, settings sheet opens on click) |
 
 **Layout (1920 x 480):** 20 px margins and gaps, card area 1880 x 398, a 62 px bottom strip with the Wi-Fi indicator and page dots. Page 1: clock, weather, mail. Page 2: Spotify, news. The page layout is currently a static table (`PAGE_LAYOUT` in `ui.c`) and becomes a setting for U-2.
@@ -169,12 +169,14 @@ All "Assumed" pins must be checked against the Guition schematic (the PDF in the
 
 All settings are editable on the device and survive reboots.
 
-Implementation: every setting is one row in a registry (`components/settings`) with a dotted key, a type
-(text, integer, on/off, choice), an allowed range and a help text. The same registry backs the serial console
-(`list`, `get`, `set`, `unset`) and will back the on-screen settings screen, so a new setting is one struct field
-plus one table row. Values are validated, stored in NVS and announced to listeners (for example `wifi.*` reconnects
-Wi-Fi, `display.brightness` updates the backlight). Current keys: `wifi.ssid`, `wifi.pass`, `time.tz`, `time.ntp`,
-`display.brightness`, `sound.mail.enabled`, `sound.mail.id`, `sound.mail.volume`.
+Implementation: `components/settings` is a registry that owns no settings itself. Each owner (the network
+code, the core display settings in `main/core_settings.c`, every widget) keeps its values in its own struct and
+registers a group of rows describing the struct's fields: a dotted key, a type (text, integer, on/off, choice),
+an allowed range, a label and a help text. The registry backs the serial console (`list`, `get`, `set`, `unset`),
+the DESK.CFG import and the touch settings sheets, which are generated from the rows. So a new setting is one
+struct field plus one row, in the code that uses it, and a widget that is not built has no settings at all.
+Values are validated, stored in NVS and announced to listeners (for example `wifi.*` reconnects Wi-Fi,
+`display.brightness` updates the backlight). Type `list` on the console for the current keys.
 
 | Group | Settings |
 |-------|----------|
@@ -222,7 +224,7 @@ Future: evening / scheduled dimming (D-2).
 - Reliability: runs for weeks without a reboot; watchdog enabled; heap and PSRAM use logged.
 - Performance: smooth flip animation on the rotated 1920 x 480 surface; avoid tearing (triple-buffered partial refresh).
 - Security: credentials stored in NVS; HTTPS with certificate validation; no secrets in logs or the repository.
-- Maintainability: component-per-concern (`board`, `settings`, `audio`, `net`, widgets); ESP-IDF 6.1.1 and locked component versions via `dependencies.lock`.
+- Maintainability: component-per-concern (`board`, `settings`, `audio`, `net`), one self-contained component per widget in `widgets/`; ESP-IDF 6.1.1 and locked component versions via `dependencies.lock`.
 
 ---
 

@@ -1,0 +1,16 @@
+menuconfig DESK_WIDGET_MAIL
+    bool "Mail widget"
+    default y
+    help
+        Unread Gmail messages (IMAP with an app password), a new-mail sound, the
+        account sheet in Settings and the "mail" console command. Left out, none of
+        its code, settings or commands are built in.
+
+if DESK_WIDGET_MAIL
+
+    config DESK_DEFAULT_MAIL_SOUND_VOLUME
+        int "Default new-mail sound volume (%)"
+        range 0 100
+        default 50
+
+endif

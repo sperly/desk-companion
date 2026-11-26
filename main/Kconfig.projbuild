@@ -1,0 +1,8 @@
+menu "DeskCompanion Display (defaults)"
+
+    config DESK_DEFAULT_BRIGHTNESS
+        int "Default backlight level (%)"
+        range 0 100
+        default 60
+
+endmenu

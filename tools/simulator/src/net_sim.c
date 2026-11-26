@@ -9,7 +9,6 @@
 #include "esp_err.h"
 #include "esp_log.h"
 #include "net.h"
-#include "settings.h"
 
 esp_err_t net_init(void)
 {
@@ -19,8 +18,8 @@ esp_err_t net_init(void)
 
 void net_apply_time_settings(void)
 {
-    settings_t cfg;
-    settings_get(&cfg);
+    net_cfg_t cfg;
+    net_settings(&cfg);
     setenv("TZ", cfg.timezone, 1);
     tzset();
 }
@@ -31,8 +30,8 @@ void net_apply_wifi_settings(void)
 
 void net_get_status(net_status_t *out)
 {
-    settings_t cfg;
-    settings_get(&cfg);
+    net_cfg_t cfg;
+    net_settings(&cfg);
     memset(out, 0, sizeof(*out));
     out->started = true;
     out->connected = true;

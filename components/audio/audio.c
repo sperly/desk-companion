@@ -67,11 +67,6 @@ static QueueHandle_t s_queue;
 static esp_codec_dev_handle_t s_dev;
 static bool s_ready;
 
-const char *audio_sound_name(sound_id_t id)
-{
-    return settings_sound_name(id);
-}
-
 bool audio_available(void)
 {
     return s_ready;
@@ -164,7 +159,7 @@ static void play_now(const play_req_t *r)
         return;
     }
     esp_codec_dev_set_out_vol(s_dev, volume_to_codec(r->volume));
-    ESP_LOGI(TAG, "playing '%s' at %u%%", settings_sound_name((sound_id_t)r->sound), r->volume);
+    ESP_LOGI(TAG, "playing '%s' at %u%%", audio_sound_name((sound_id_t)r->sound), r->volume);
     esp_codec_dev_write(s_dev, pcm, samples * sizeof(int16_t));
 
     /* Trailing silence so the DAC tail is flushed before the PA is cut. */
@@ -268,14 +263,4 @@ esp_err_t audio_play(sound_id_t id, uint8_t volume_pct)
     ESP_RETURN_ON_FALSE(id < SOUND_COUNT && volume_pct <= 100, ESP_ERR_INVALID_ARG, TAG, "bad args");
     const play_req_t req = { .sound = id, .volume = volume_pct };
     return xQueueSend(s_queue, &req, 0) == pdTRUE ? ESP_OK : ESP_ERR_NO_MEM;
-}
-
-esp_err_t audio_notify_mail(void)
-{
-    settings_t cfg;
-    settings_get(&cfg);
-    if (!cfg.mail_sound_enabled) {
-        return ESP_OK;
-    }
-    return audio_play((sound_id_t)cfg.mail_sound_id, cfg.mail_sound_volume);
 }

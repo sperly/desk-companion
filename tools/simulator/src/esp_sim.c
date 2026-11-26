@@ -11,6 +11,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "esp_console.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -167,7 +168,7 @@ esp_err_t esp_event_post(esp_event_base_t base, int32_t id, void *data, size_t d
 
 /* ------------------------------------------------------------------- NVS -- */
 
-#define NVS_FILE       "sim_nvs.txt"
+#define NVS_FILE       "sim_nvs.txt"     /* default; sim_nvs_set_file() changes it */
 #define NVS_MAX_ITEMS  256
 #define NVS_MAX_DATA   256
 #define NVS_MAX_OPEN   8
@@ -193,6 +194,13 @@ typedef struct {
 } open_t;
 
 static open_t s_open[NVS_MAX_OPEN];
+static const char *s_nvs_file = NVS_FILE;
+
+/* Where NVS is kept. NULL: in memory only (the screenshot mode must not touch real settings). */
+void sim_nvs_set_file(const char *path)
+{
+    s_nvs_file = path;
+}
 
 static void nvs_load_file(void)
 {
@@ -200,7 +208,7 @@ static void nvs_load_file(void)
         return;
     }
     s_nvs_loaded = true;
-    FILE *f = fopen(NVS_FILE, "r");
+    FILE *f = s_nvs_file ? fopen(s_nvs_file, "r") : NULL;
     if (!f) {
         return;
     }
@@ -228,7 +236,7 @@ static void nvs_load_file(void)
 
 static void nvs_save_file(void)
 {
-    FILE *f = fopen(NVS_FILE, "w");
+    FILE *f = s_nvs_file ? fopen(s_nvs_file, "w") : NULL;
     if (!f) {
         return;
     }
@@ -461,4 +469,13 @@ esp_err_t nvs_erase_all(nvs_handle_t h)
     }
     pthread_mutex_unlock(&s_nvs_lock);
     return o ? ESP_OK : ESP_ERR_INVALID_ARG;
+}
+
+/* ---------------------------------------------------------------- Console -- */
+
+/* The simulator has no serial console: commands are accepted and never run. */
+esp_err_t esp_console_cmd_register(const esp_console_cmd_t *cmd)
+{
+    (void)cmd;
+    return ESP_OK;
 }

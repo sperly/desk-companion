@@ -1,0 +1,5 @@
+config DESK_WIDGET_CLOCK
+    bool "Clock widget"
+    default y
+    help
+        Flip clock with the date and ISO week number. Left out, it is not built in.

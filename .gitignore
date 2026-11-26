@@ -7,3 +7,7 @@ sdkconfig.old
 *.pyc
 tools/simulator/build/
 tools/simulator/sim_nvs.txt
+
+# uSD settings import files: they hold secrets (Spotify refresh token, mail password)
+DESK.CFG
+DESK.ERR

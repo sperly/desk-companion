@@ -1,0 +1,24 @@
+# DeskCompanion settings import. Copy this file to the root of the uSD card as DESK.CFG,
+# fill in what you need and delete the rest.
+#
+# The device reads it once: at boot, from Settings > Mail or Spotify > Import from SD card,
+# or with 'sd import' on the serial console. Every value is saved, then DESK.CFG is
+# deleted from the card. If a line is rejected, the file is renamed to DESK.ERR instead
+# and the serial log names the line.
+#
+# Format: key=value, one per line. Spaces around key and value are ignored; lines
+# starting with # are comments and an empty value leaves that setting as it is. The keys are the console setting names ('list' on the
+# serial console shows them all), so Wi-Fi, weather and news settings work here too.
+#
+# This file holds passwords and tokens: keep it off shared drives.
+
+# ---- Gmail (IMAP with an app password; create one at myaccount.google.com/apppasswords) ----
+mail.user=name@gmail.com
+mail.pass=abcd efgh ijkl mnop
+# mail.count=5           unread messages listed, 1-10
+# mail.refresh_min=5     check interval in minutes, 1-59
+
+# ---- Spotify (python3 tools/spotify_login.py <client_id> --sd /path/to/card fills these in) ----
+# spotify.client_id=
+# spotify.refresh_token=
+# spotify.poll_s=5       now playing update interval in seconds, 1-599
