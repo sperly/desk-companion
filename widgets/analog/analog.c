@@ -53,10 +53,13 @@ static bool page_summary(char *value, size_t n)
     return true;
 }
 
+static bool draw_choice(const char *key, int value, lv_layer_t *layer, const lv_area_t *a);
+
 static const ui_settings_page_t s_page = {
     .group = "analog",
     .title = "ANALOGUE CLOCK",
     .summary = page_summary,
+    .draw_choice = draw_choice,
 };
 
 /* ==================================================================== Dial == */
@@ -131,24 +134,18 @@ static void hand(lv_layer_t *layer, int32_t cx, int32_t cy, float frac, float le
     line(layer, x1, y1, x2, y2, w, c, round);
 }
 
-static void draw_cb(lv_event_t *e)
+/* The dial as `c` sets it, at the time in `tm`, centred in `a`. */
+static void draw_dial(lv_layer_t *layer, const lv_area_t *a, const analog_cfg_t *c, const struct tm *tm_in)
 {
-    lv_obj_t *obj = lv_event_get_target(e);
-    lv_layer_t *layer = lv_event_get_layer(e);
-    lv_area_t a;
-    lv_obj_get_coords(obj, &a);
-    const int32_t size = LV_MIN(lv_area_get_width(&a), lv_area_get_height(&a));
-    const int32_t cx = (a.x1 + a.x2) / 2, cy = (a.y1 + a.y2) / 2;
+    const int32_t size = LV_MIN(lv_area_get_width(a), lv_area_get_height(a));
+    const int32_t cx = (a->x1 + a->x2) / 2, cy = (a->y1 + a->y2) / 2;
     const float R = (float)size / 2.0f - 4.0f;
 
     const ui_theme_t *t = ui_theme_current();
     const lv_color_t ink = col(t->text), muted = col(t->muted), accent = col(t->accent);
     const lv_color_t face = lv_color_mix(col(t->text), col(t->card), t->dark ? 18 : 12);
-    settings_read(&s_group, &s_shown);    /* drawn as set now, even before the next tick */
-    const dial_style_t style = s_shown.style < STYLE_COUNT ? (dial_style_t)s_shown.style : STYLE_CLASSIC;
-
-    struct tm tm;
-    localtime_r(&s_shown_t, &tm);
+    const dial_style_t style = c->style < STYLE_COUNT ? (dial_style_t)c->style : STYLE_CLASSIC;
+    const struct tm tm = *tm_in;
     const float sec = (float)tm.tm_sec;
     const float min = (float)tm.tm_min + sec / 60.0f;
     const float hour = (float)(tm.tm_hour % 12) + min / 60.0f;
@@ -215,7 +212,7 @@ static void draw_cb(lv_event_t *e)
     }
 
     /* Date window at three o'clock */
-    if (s_shown.date && style != STYLE_STATION) {
+    if (c->date && style != STYLE_STATION) {
         char d[4];
         snprintf(d, sizeof(d), "%d", tm.tm_mday);
         const int32_t x = cx + (int32_t)(R * 0.40f), w = (int32_t)(R * 0.13f), h = (int32_t)(R * 0.1f);
@@ -235,7 +232,7 @@ static void draw_cb(lv_event_t *e)
     case STYLE_STATION: {
         hand(layer, cx, cy, hour / 12.0f, R * 0.55f, R * 0.16f, (int32_t)(R * 0.085f), ink, false);
         hand(layer, cx, cy, min / 60.0f, R * 0.84f, R * 0.18f, (int32_t)(R * 0.065f), ink, false);
-        if (s_shown.seconds) {
+        if (c->seconds) {
             const lv_color_t red = col(0xD7261E);
             hand(layer, cx, cy, sec / 60.0f, R * 0.58f, R * 0.26f, 4, red, false);
             int32_t x, y;
@@ -248,7 +245,7 @@ static void draw_cb(lv_event_t *e)
     case STYLE_MINIMAL:
         hand(layer, cx, cy, hour / 12.0f, R * 0.52f, 0, 7, ink, true);
         hand(layer, cx, cy, min / 60.0f, R * 0.82f, 0, 5, ink, true);
-        if (s_shown.seconds) {
+        if (c->seconds) {
             hand(layer, cx, cy, sec / 60.0f, R * 0.88f, R * 0.14f, 2, accent, true);
         }
         disc(layer, cx, cy, 7, accent, 0, accent, LV_OPA_COVER);
@@ -256,7 +253,7 @@ static void draw_cb(lv_event_t *e)
     case STYLE_DOTS:
         hand(layer, cx, cy, hour / 12.0f, R * 0.5f, 0, 14, ink, true);
         hand(layer, cx, cy, min / 60.0f, R * 0.74f, 0, 10, accent, true);
-        if (s_shown.seconds) {
+        if (c->seconds) {
             hand(layer, cx, cy, sec / 60.0f, R * 0.8f, R * 0.12f, 3, muted, true);
         }
         disc(layer, cx, cy, 10, ink, 0, ink, LV_OPA_COVER);
@@ -264,7 +261,7 @@ static void draw_cb(lv_event_t *e)
     case STYLE_ROMAN:
         hand(layer, cx, cy, hour / 12.0f, R * 0.48f, R * 0.1f, 6, ink, true);
         hand(layer, cx, cy, min / 60.0f, R * 0.76f, R * 0.12f, 4, ink, true);
-        if (s_shown.seconds) {
+        if (c->seconds) {
             hand(layer, cx, cy, sec / 60.0f, R * 0.82f, R * 0.2f, 2, accent, true);
         }
         disc(layer, cx, cy, 6, ink, 0, ink, LV_OPA_COVER);
@@ -273,12 +270,44 @@ static void draw_cb(lv_event_t *e)
     default:
         hand(layer, cx, cy, hour / 12.0f, R * 0.5f, R * 0.1f, 10, ink, true);
         hand(layer, cx, cy, min / 60.0f, R * 0.78f, R * 0.1f, 7, ink, true);
-        if (s_shown.seconds) {
+        if (c->seconds) {
             hand(layer, cx, cy, sec / 60.0f, R * 0.84f, R * 0.2f, 3, accent, true);
         }
         disc(layer, cx, cy, 9, accent, 3, ink, LV_OPA_COVER);
         break;
     }
+}
+
+static void draw_cb(lv_event_t *e)
+{
+    lv_obj_t *obj = lv_event_get_target(e);
+    lv_area_t a;
+    lv_obj_get_coords(obj, &a);
+    settings_read(&s_group, &s_shown);    /* drawn as set now, even before the next tick */
+    struct tm tm;
+    localtime_r(&s_shown_t, &tm);
+    draw_dial(lv_event_get_layer(e), &a, &s_shown, &tm);
+}
+
+/* The style choices on the settings sheet: each dial at ten past ten, today. */
+static bool draw_choice(const char *key, int value, lv_layer_t *layer, const lv_area_t *a)
+{
+    if (strcmp(key, "analog.style") != 0) {
+        return false;
+    }
+    if (layer) {
+        analog_cfg_t c;
+        settings_read(&s_group, &c);
+        c.style = (uint8_t)value;
+        const time_t now = ui_time();
+        struct tm tm;
+        localtime_r(&now, &tm);
+        tm.tm_hour = 10;
+        tm.tm_min = 9;
+        tm.tm_sec = 36;
+        draw_dial(layer, a, &c, &tm);
+    }
+    return true;
 }
 
 /* ================================================================== Widget == */

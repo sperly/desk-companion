@@ -70,6 +70,11 @@ typedef struct ui_settings_page {
     const char *const *clear_keys;  /* NULL-terminated */
     const char *cleared;            /* message after clearing */
 
+    /* Pictures instead of names for an ENUM setting on the generated sheet: its choices
+     * become a row of tiles. Called with layer NULL to ask whether `key` is drawn
+     * (return true); otherwise draw choice `value` inside `area`. Optional. */
+    bool (*draw_choice)(const char *key, int value, lv_layer_t *layer, const lv_area_t *area);
+
     /* A sheet of the widget's own instead of the generated one (ui_sheet_* below). */
     void (*open)(void);
 } ui_settings_page_t;
@@ -92,6 +97,8 @@ typedef struct ui_widget {
     uint8_t     order;          /* place in Settings and in the default layout, low first */
     uint8_t     weight;         /* share of the page width next to other cards */
     uint16_t    min_w;          /* narrowest width that still looks right, px; limits what shares a page */
+    uint16_t    max_w;          /* widest it should get, px, 0 = no limit; a page with room to spare
+                                 * gives it to the other cards, or centres them */
     bool        default_off;    /* not in the default layout: switched on in Settings > Dashboard */
 
     /* Build the card once (ui_card_create() is the usual start) and show its "no data yet" state. */

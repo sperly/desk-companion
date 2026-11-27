@@ -61,8 +61,18 @@ static int s_page_n;
 
 typedef struct {
     const setting_def_t *def;
-    lv_obj_t *value;
+    lv_obj_t *value, *plus;
+    form_t *form;
 } stepper_t;
+
+/* An ENUM shown as pictures (ui_settings_page_t.draw_choice): one tile per choice. */
+#define CHOICE_MAX 8
+typedef struct {
+    const setting_def_t *def;
+    lv_obj_t *tile[CHOICE_MAX];
+    int n;
+    form_t *form;
+} choice_t;
 
 struct form {
     const ui_settings_page_t *pg;
@@ -72,6 +82,8 @@ struct form {
     int nfields;
     stepper_t steps[FORM_STEPS];
     int nsteps;
+    choice_t choice;            /* one ENUM as pictures, if the page draws one */
+    int32_t step_rows[FORM_STEPS + 1];
     bool upper;
     uint32_t msg_until;         /* lv_tick until which an action's message stays */
 };
@@ -376,14 +388,13 @@ static void build_settings(lv_obj_t *s)
     lv_obj_set_style_pad_all(s, MARGIN, 0);
     lv_obj_set_style_pad_gap(s, 14, 0);
 
+    /* Close where the sheets have their back button. */
     lv_obj_t *head = ui_row(s);
-    ui_label(head, &g_st.title_big, "Settings");
-    lv_obj_t *gap = plain_box(head);
-    lv_obj_set_flex_grow(gap, 1);
-    lv_obj_set_height(gap, 1);
-    lv_obj_t *close = ui_button(head, 56, 56, &g_st.btn);
+    lv_obj_set_style_pad_gap(head, 20, 0);
+    lv_obj_t *close = ui_button(head, 64, 64, &g_st.btn);
     ui_icon(close, &g_st.btn_icon, false, IC_CLOSE);
     lv_obj_add_event_cb(close, close_settings_cb, LV_EVENT_CLICKED, NULL);
+    ui_label(head, &g_st.title_big, "Settings");
 
     build_theme_card(s);
 
@@ -492,11 +503,13 @@ static void stepper_show(stepper_t *st)
     lv_label_set_text(st->value, text);
 }
 
+static void choice_show(choice_t *c);
+
 static void stepper_cb(lv_event_t *e)
 {
     stepper_t *st = lv_event_get_user_data(e);
     const setting_def_t *d = st->def;
-    const bool up = lv_obj_get_index(lv_event_get_target(e)) > 1;   /* children: title, -, value, + */
+    const bool up = lv_event_get_target(e) == st->plus;
     int32_t v = settings_get_int(d->key, d->def_int);
     if (d->type == SETTING_BOOL) {
         v = !v;
@@ -511,23 +524,82 @@ static void stepper_cb(lv_event_t *e)
     snprintf(next, sizeof(next), "%ld", (long)v);
     settings_set_value(d->key, next);
     stepper_show(st);
+    if (st->form->choice.def) {
+        choice_show(&st->form->choice);
+    }
 }
 
-static void stepper(lv_obj_t *row, stepper_t *st)
+/* One row of the steppers grid: label, -, value, +. */
+static void stepper(lv_obj_t *grid, int row, stepper_t *st)
 {
-    lv_obj_t *g = ui_row(row);
-    lv_obj_set_width(g, LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_gap(g, 10, 0);
-    ui_label(g, &g_st.text_muted, label_of(st->def));
-    lv_obj_t *minus = ui_button(g, 56, 56, &g_st.btn);
+    lv_obj_t *l = ui_label(grid, &g_st.text_muted, label_of(st->def));
+    lv_obj_set_grid_cell(l, LV_GRID_ALIGN_START, 0, 1, LV_GRID_ALIGN_CENTER, row, 1);
+    lv_obj_t *minus = ui_button(grid, 56, 56, &g_st.btn);
     big_symbol(minus, "-");
+    lv_obj_set_grid_cell(minus, LV_GRID_ALIGN_CENTER, 1, 1, LV_GRID_ALIGN_CENTER, row, 1);
     lv_obj_add_event_cb(minus, stepper_cb, LV_EVENT_CLICKED, st);
-    st->value = ui_label(g, &g_st.text_strong, "");
-    lv_obj_set_width(st->value, st->def->type == SETTING_ENUM ? 160 : 96);
+    st->value = ui_label(grid, &g_st.text_strong, "");
     lv_obj_set_style_text_align(st->value, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_t *plus = ui_button(g, 56, 56, &g_st.btn);
-    big_symbol(plus, "+");
-    lv_obj_add_event_cb(plus, stepper_cb, LV_EVENT_CLICKED, st);
+    lv_obj_set_grid_cell(st->value, LV_GRID_ALIGN_STRETCH, 2, 1, LV_GRID_ALIGN_CENTER, row, 1);
+    st->plus = ui_button(grid, 56, 56, &g_st.btn);
+    big_symbol(st->plus, "+");
+    lv_obj_set_grid_cell(st->plus, LV_GRID_ALIGN_CENTER, 3, 1, LV_GRID_ALIGN_CENTER, row, 1);
+    lv_obj_add_event_cb(st->plus, stepper_cb, LV_EVENT_CLICKED, st);
+}
+
+/* ---- Choices drawn as pictures ---- */
+
+static void choice_show(choice_t *c)
+{
+    const int32_t v = settings_get_int(c->def->key, c->def->def_int);
+    const ui_theme_t *t = ui_theme_current();
+    for (int i = 0; i < c->n; i++) {
+        const bool on = c->def->min + i == v;
+        lv_obj_set_style_border_width(c->tile[i], on ? 4 : 2, 0);
+        lv_obj_set_style_border_color(c->tile[i], C(on ? t->accent : t->divider), 0);
+        lv_obj_invalidate(c->tile[i]);          /* the pictures may follow other settings */
+    }
+}
+
+static void choice_draw_cb(lv_event_t *e)
+{
+    lv_obj_t *tile = lv_event_get_target(e);
+    choice_t *c = lv_event_get_user_data(e);
+    lv_area_t a;
+    lv_obj_get_coords(tile, &a);
+    lv_area_increase(&a, -10, -10);
+    c->form->pg->draw_choice(c->def->key, c->def->min + (int)lv_obj_get_index(tile), lv_event_get_layer(e), &a);
+}
+
+static void choice_cb(lv_event_t *e)
+{
+    lv_obj_t *tile = lv_event_get_target(e);
+    choice_t *c = lv_event_get_user_data(e);
+    char v[16];
+    snprintf(v, sizeof(v), "%ld", (long)(c->def->min + (int32_t)lv_obj_get_index(tile)));
+    settings_set_value(c->def->key, v);
+    choice_show(c);
+}
+
+static void choices(lv_obj_t *row, choice_t *c)
+{
+    int n = (int)(c->def->max - c->def->min + 1);
+    c->n = n < CHOICE_MAX ? n : CHOICE_MAX;
+    const int32_t gap = 12;
+    int32_t size = (FORM_W - (c->n - 1) * gap) / c->n;
+    size = size > 150 ? 150 : size;
+    lv_obj_set_style_pad_gap(row, gap, 0);
+    for (int i = 0; i < c->n; i++) {
+        lv_obj_t *tile = plain_box(row);
+        lv_obj_add_style(tile, &g_st.card, 0);
+        lv_obj_set_style_pad_all(tile, 0, 0);
+        lv_obj_set_style_radius(tile, 16, 0);
+        lv_obj_set_size(tile, size, size);
+        lv_obj_add_flag(tile, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(tile, choice_draw_cb, LV_EVENT_DRAW_MAIN_END, c);
+        lv_obj_add_event_cb(tile, choice_cb, LV_EVENT_CLICKED, c);
+        c->tile[i] = tile;
+    }
 }
 
 /* ---- Keyboard ---- */
@@ -602,6 +674,9 @@ static void form_load(form_t *f)
     }
     for (int i = 0; i < f->nsteps; i++) {
         stepper_show(&f->steps[i]);
+    }
+    if (f->choice.def) {
+        choice_show(&f->choice);
     }
     if (f->nfields) {
         form_focus(f, f->fields[0]);        /* tap another field to change it */
@@ -767,22 +842,46 @@ static form_t *build_form(const ui_settings_page_t *pg, const char *title)
     lv_obj_set_pos(f->status, 0, y);
     y += 30;
 
+    /* An ENUM the page draws: a row of pictures, above the steppers. */
+    for (size_t i = 0; g && pg->draw_choice && i < g->count && !f->choice.def; i++) {
+        const setting_def_t *d = &g->defs[i];
+        if (!(d->flags & SETTING_HIDDEN) && d->type == SETTING_ENUM && pg->draw_choice(d->key, 0, NULL, NULL)) {
+            form_label(col, label_of(d), y);
+            lv_obj_t *row = form_row(col, y + 28);
+            f->choice.def = d;
+            f->choice.form = f;
+            choices(row, &f->choice);
+            lv_obj_update_layout(row);
+            y += 28 + lv_obj_get_height(row) + 16;
+        }
+    }
+
+    /* Steppers in a grid: label, -, value, + line up from row to row. */
+    static const int32_t step_cols[] = { LV_GRID_CONTENT, 56, 180, 56, LV_GRID_TEMPLATE_LAST };
     lv_obj_t *steps = NULL;
     for (size_t i = 0; g && i < g->count; i++) {
         const setting_def_t *d = &g->defs[i];
-        if ((d->flags & SETTING_HIDDEN) || d->type == SETTING_STR || f->nsteps >= FORM_STEPS) {
+        if ((d->flags & SETTING_HIDDEN) || d->type == SETTING_STR || d == f->choice.def ||
+            f->nsteps >= FORM_STEPS) {
             continue;
         }
         if (!steps) {
-            steps = form_row(col, y);
-            lv_obj_set_flex_flow(steps, LV_FLEX_FLOW_ROW_WRAP);
-            lv_obj_set_style_pad_gap(steps, 28, 0);
+            steps = plain_box(col);
+            lv_obj_set_pos(steps, 0, y);
+            lv_obj_set_size(steps, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+            lv_obj_set_style_pad_column(steps, 12, 0);
             lv_obj_set_style_pad_row(steps, 12, 0);
         }
+        f->step_rows[f->nsteps] = LV_GRID_CONTENT;
         f->steps[f->nsteps].def = d;
-        stepper(steps, &f->steps[f->nsteps++]);
+        f->steps[f->nsteps].form = f;
+        stepper(steps, f->nsteps, &f->steps[f->nsteps]);
+        f->nsteps++;
     }
     if (steps) {
+        f->step_rows[f->nsteps] = LV_GRID_TEMPLATE_LAST;
+        lv_obj_set_grid_dsc_array(steps, step_cols, f->step_rows);
+        lv_obj_set_layout(steps, LV_LAYOUT_GRID);
         lv_obj_update_layout(steps);
         y += lv_obj_get_height(steps) + 12;
     }

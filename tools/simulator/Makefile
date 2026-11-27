@@ -28,7 +28,8 @@ INCS  := -I$(BUILD) -I$(SIM)/include -I$(LVGL) -I$(LVGL)/include -I$(LVGL)/src \
          -I$(COMP)/settings/include -I$(COMP)/net/include -I$(COMP)/sdcard/include -I$(COMP)/webclient/include \
          -I$(COMP)/board/include -I$(COMP)/audio/include -I$(COMP)/location/include -I$(COMP)/ui/include -I$(COMP)/ui -I$(ROOT)/main
 CFLAGS := -O1 -g -std=gnu11 -Wall -Wno-unused-parameter -Wno-missing-field-initializers -Wno-deprecated-declarations \
-          -D_GNU_SOURCE -DLV_CONF_INCLUDE_SIMPLE $(INCS) $(shell pkg-config --cflags $(PKGS))
+          -D_GNU_SOURCE -DLV_CONF_INCLUDE_SIMPLE $(INCS) $(shell pkg-config --cflags $(PKGS)) \
+          -MMD -MP                     # .d files: objects rebuild when a header they use changes
 LVCFLAGS := -O1 -std=gnu11 -w -D_GNU_SOURCE -DLV_CONF_INCLUDE_SIMPLE $(INCS) $(shell pkg-config --cflags $(PKGS))
 LDLIBS := $(shell pkg-config --libs $(PKGS)) -lm -lpthread
 
@@ -117,3 +118,5 @@ clean:
 	rm -rf $(BUILD)
 
 .PHONY: all run shots sdimage clean
+
+-include $(OBJS:.o=.d)

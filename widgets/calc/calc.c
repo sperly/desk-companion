@@ -256,6 +256,7 @@ static const ui_widget_t s_widget = {
     .order = 100,
     .weight = 24,
     .min_w = 440,
+    .max_w = 640,               /* wider keys look stretched */
     .default_off = true,
     .create = calc_create,
     .update = calc_update,

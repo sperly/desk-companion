@@ -160,7 +160,8 @@ static bool page_fits(int p, int extra)
     return need + (n - 1) * GAP <= PAGE_W;
 }
 
-/* Card widths on a page: shared by weight, but never below a widget's min_w. */
+/* Card widths on a page: shared by weight, but never below a widget's min_w or above
+ * its max_w. What a capped card leaves goes to the others; the page centres the row. */
 static void page_widths(int p, int32_t *w)
 {
     const int n = page_len(p);
@@ -176,8 +177,10 @@ static void page_widths(int p, int32_t *w)
             if (fixed[i]) continue;
             const ui_widget_t *def = ui_widget_at(slot_widget(s_lay[p][i]));
             w[i] = weights ? avail * def->weight / weights : avail;
-            if (w[i] < def->min_w) {
-                w[i] = def->min_w;
+            const int32_t lim = w[i] < def->min_w ? def->min_w
+                              : def->max_w && w[i] > def->max_w ? def->max_w : 0;
+            if (lim) {
+                w[i] = lim;
                 fixed[i] = true;
                 avail -= w[i];
                 changed = true;
@@ -368,6 +371,7 @@ static lv_obj_t *build_page(void)
     lv_obj_set_pos(p, MARGIN, MARGIN);
     lv_obj_set_size(p, PAGE_W, PAGE_H);
     lv_obj_set_flex_flow(p, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(p, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     lv_obj_set_style_pad_gap(p, GAP, 0);
     return p;
 }

@@ -111,6 +111,7 @@ static const ui_widget_t s_widget = {
     .order = 30,                     /* place in Settings and in the default layout */
     .weight = 33,                    /* share of the page width next to other cards */
     .min_w = 440,                    /* narrowest width that still looks right */
+    .max_w = 0,                      /* widest it should get, 0 = no limit (the calculator: 640) */
     .default_off = false,            /* true: built, but on the dashboard only once switched on */
     .create = mail_create,           /* build the card once, in its "no data yet" state */
     .update = mail_update,           /* optional: data on a topic */
@@ -209,7 +210,8 @@ Settings screen. By default its sheet is generated from the group: a text field 
 visible text setting, a - / + stepper per number, choice or on/off, and Save. Optional
 fields add a summary and status line on the card, a check of the values before saving,
 an "Import from SD card" button and a clear button such as "Remove account" (see
-`mail_settings.c` and `spotify_settings.c`). A widget that needs a sheet of its own, like
+`mail_settings.c` and `spotify_settings.c`). With `.draw_choice` a choice setting shows
+as a row of pictures instead of a stepper (the analogue clock's dial styles). A widget that needs a sheet of its own, like
 the world clock's city wheels, sets `.open` and builds it with `ui_sheet_create()` and
 `ui_sheet_open()`. A core service registers a card of its own with
 `UI_SETTINGS_PAGE_REGISTER(name, page)` (see `components/location`).
