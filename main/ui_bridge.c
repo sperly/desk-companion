@@ -1,6 +1,7 @@
 /*
  * Glue between the device and the UI: the LVGL lock, settings listeners that apply the
- * theme and the dashboard layout, the Wi-Fi indicator and the DESK.CFG import button.
+ * theme, its background image and the dashboard layout, the Wi-Fi indicator and the
+ * DESK.CFG import button.
  * Widgets bring their own data to their cards (ui_widget.h), so nothing here knows them.
  */
 
@@ -9,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "backgrounds.h"
 #include "board.h"
 #include "core_settings.h"
 #include "esp_log.h"
@@ -41,6 +43,9 @@ static void on_ui_setting(const char *key, void *ctx)
         ui_set_theme(cfg.theme);
         board_lvgl_unlock();
         ESP_LOGI(TAG, "theme: %s", ui_theme_name(ui_get_theme()));
+    } else if (strcmp(key, "ui.backgrounds") == 0) {
+        ui_background_reload();
+        board_lvgl_unlock();
     } else {
         board_lvgl_unlock();
     }
@@ -82,6 +87,8 @@ static const ui_host_t s_host = {
     .lock = host_lock,
     .unlock = host_unlock,
     .import_sd_config = host_import_sd_config,
+    .bg_list = backgrounds_list,
+    .bg_load = backgrounds_load,
 };
 
 /* ---- Wi-Fi indicator, polled; runs inside the LVGL task ---- */

@@ -127,6 +127,7 @@ Common settings:
 | `time.ntp` | NTP server |
 | `display.brightness` | Backlight in percent |
 | `ui.theme` | Look of the interface |
+| `ui.backgrounds` | Background image per theme, `Midnight=lake.jpg;Aurora=sky.jpg` (see below) |
 | `location.name`, `location.country` | Your place (weather, sun, moon) |
 | `mail.user`, `mail.pass`, `mail.count`, `mail.refresh_min` | Gmail address, app password, messages listed, check interval in minutes |
 | `news.feeds`, `news.count`, `news.refresh_min` | Feed URLs (space separated), headlines per feed, update interval |
@@ -143,6 +144,16 @@ is rejected, the file is renamed to `DESK.ERR` and the serial log names the line
 
 The file holds passwords and tokens. The repository ignores `DESK.CFG` and `DESK.ERR`; keep the
 card out of shared drives.
+
+### Background images
+
+Each theme can show a picture instead of its own background. Put JPEG files in a folder named
+`backgrounds` at the root of the uSD card, then choose one in Settings > Theme > Background; the
+choice is for the current theme, so every theme can have its own. Images of any size work: they
+are scaled to cover the 1920 x 480 screen and centred, and what sticks out is cropped, so a wide
+panorama fits best. Only JPEG is read (not PNG). The cards stay on top: opaque in most themes,
+see-through in Aurora. A background image costs about a fifth more time per full redraw (page or
+theme change); the clock ticking is not affected.
 
 ### Setting up Spotify
 

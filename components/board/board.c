@@ -289,13 +289,15 @@ static esp_err_t display_stack_init(void)
 
     esp_lv_adapter_display_config_t disp_cfg = ESP_LV_ADAPTER_DISPLAY_MIPI_DEFAULT_CONFIG(
             panel, io, BOARD_PANEL_NATIVE_W, BOARD_PANEL_NATIVE_H, rotation);
-    /* Draw buffer in PSRAM: 50 rows of 1920 px (187 KB) would take most of the internal
-     * RAM that Wi-Fi and the LVGL draw thread need, and uibench measured PSRAM with 50
-     * rows faster than internal RAM with the 20 rows that would fit. The flush rotates
-     * with PPA on its own. enable_ppa_accel (PPA fills and blends) stays off: uibench
-     * measured it 1-5 ms slower per full repaint, since this UI is mostly text,
-     * shadows and gradients. */
+    /* Draw buffer in PSRAM, 160 rows of 1920 px (600 KB): internal RAM is needed by Wi-Fi
+     * and the LVGL draw thread, and uibench measured taller strips faster: each strip is
+     * rotated by the PPA in one go, and text crossing strips is laid out fewer times
+     * (full repaint 81 ms with 50 rows, 72 ms with 160; more rows gain nothing). The
+     * flush rotates with PPA on its own. enable_ppa_accel (PPA fills and blends) stays
+     * off: uibench measured it 1-5 ms slower, since this UI is mostly text, shadows
+     * and gradients. */
     disp_cfg.profile.use_psram = true;
+    disp_cfg.profile.buffer_height = 160;
     lv_display_t *disp = esp_lv_adapter_register_display(&disp_cfg);
     ESP_RETURN_ON_FALSE(disp, ESP_FAIL, TAG, "register display failed");
 

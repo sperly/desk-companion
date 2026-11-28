@@ -69,14 +69,40 @@ jpeg_error_t jpeg_dec_parse_header(jpeg_dec_handle_t d, jpeg_dec_io_t *io, jpeg_
     return JPEG_ERR_OK;
 }
 
+/* Output size: the configured scale (the device's decoder scales down), else the image's. */
+static void out_size(jpeg_dec_handle_t d, unsigned *w, unsigned *h)
+{
+    *w = d->cfg.scale.width ? d->cfg.scale.width : d->cinfo.image_width;
+    *h = d->cfg.scale.height ? d->cfg.scale.height : d->cinfo.image_height;
+}
+
 jpeg_error_t jpeg_dec_get_outbuf_len(jpeg_dec_handle_t d, int *outbuf_len)
 {
     if (!d->header_ok) {
         return JPEG_ERR_FAIL;
     }
     const int bpp = d->cfg.output_type == JPEG_PIXEL_FORMAT_RGB888 ? 3 : 2;
-    *outbuf_len = (int)d->cinfo.image_width * (int)d->cinfo.image_height * bpp;
+    unsigned w, h;
+    out_size(d, &w, &h);
+    *outbuf_len = (int)w * (int)h * bpp;
     return JPEG_ERR_OK;
+}
+
+static uint8_t *put_px(uint8_t *out, jpeg_pixel_format_t type, unsigned r, unsigned g, unsigned b)
+{
+    const uint16_t px = (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+    if (type == JPEG_PIXEL_FORMAT_RGB565_BE) {
+        *out++ = px >> 8;
+        *out++ = px & 0xFF;
+    } else if (type == JPEG_PIXEL_FORMAT_RGB565_LE) {
+        *out++ = px & 0xFF;
+        *out++ = px >> 8;
+    } else {
+        *out++ = (uint8_t)r;
+        *out++ = (uint8_t)g;
+        *out++ = (uint8_t)b;
+    }
+    return out;
 }
 
 jpeg_error_t jpeg_dec_process(jpeg_dec_handle_t d, jpeg_dec_io_t *io)
@@ -89,29 +115,25 @@ jpeg_error_t jpeg_dec_process(jpeg_dec_handle_t d, jpeg_dec_io_t *io)
         return JPEG_ERR_FAIL;
     }
     jpeg_start_decompress(&d->cinfo);
-    const unsigned w = d->cinfo.output_width;
+    const unsigned w = d->cinfo.output_width, h = d->cinfo.output_height;
+    unsigned ow, oh;
+    out_size(d, &ow, &oh);
     unsigned char *row = malloc((size_t)w * d->cinfo.output_components);
     if (!row) {
         jpeg_abort_decompress(&d->cinfo);
         return JPEG_ERR_FAIL;
     }
+    /* Nearest neighbour: output row oy comes from source row oy * h / oh. */
     uint8_t *out = io->outbuf;
-    while (d->cinfo.output_scanline < d->cinfo.output_height) {
+    unsigned oy = 0;
+    while (d->cinfo.output_scanline < h) {
+        const unsigned sy = d->cinfo.output_scanline;
         JSAMPROW rp = row;
         jpeg_read_scanlines(&d->cinfo, &rp, 1);
-        for (unsigned x = 0; x < w; x++) {
-            const unsigned r = row[x * 3], g = row[x * 3 + 1], b = row[x * 3 + 2];
-            const uint16_t px = (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
-            if (d->cfg.output_type == JPEG_PIXEL_FORMAT_RGB565_BE) {
-                *out++ = px >> 8;
-                *out++ = px & 0xFF;
-            } else if (d->cfg.output_type == JPEG_PIXEL_FORMAT_RGB565_LE) {
-                *out++ = px & 0xFF;
-                *out++ = px >> 8;
-            } else {
-                *out++ = (uint8_t)r;
-                *out++ = (uint8_t)g;
-                *out++ = (uint8_t)b;
+        for (; oy < oh && (unsigned long)oy * h / oh == sy; oy++) {
+            for (unsigned ox = 0; ox < ow; ox++) {
+                const unsigned x = (unsigned)((unsigned long)ox * w / ow);
+                out = put_px(out, d->cfg.output_type, row[x * 3], row[x * 3 + 1], row[x * 3 + 2]);
             }
         }
     }

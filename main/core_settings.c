@@ -22,6 +22,10 @@ static setting_def_t s_defs[] = {
       .help = "Dashboard widgets left to right, pages split by '/', e.g. clock,weather,mail/spotify,news "
               "(empty = default)",
       .type = SETTING_STR, .max = CORE_LAYOUT_MAX - 1, .nvs_key = "ui_layout", SETTING_FIELD(core_cfg_t, layout) },
+    { .key = "ui.backgrounds", .label = "Backgrounds", .flags = SETTING_HIDDEN,
+      .help = "Background image per theme, files in /sdcard/backgrounds: Theme=file;Theme=file, "
+              "e.g. Midnight=lake.jpg;Aurora=sky.jpg (empty = none)",
+      .type = SETTING_STR, .max = CORE_BG_MAX - 1, .nvs_key = "ui_bgs", SETTING_FIELD(core_cfg_t, backgrounds) },
 };
 
 static settings_group_t s_group = SETTINGS_GROUP("core", "Display", s_cfg, s_defs);

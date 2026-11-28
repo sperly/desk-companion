@@ -7,6 +7,11 @@
  * The order here must match theme_id_t in settings.h.
  */
 
+#include <stdio.h>
+#include <string.h>
+#include <strings.h>
+
+#include "misc/cache/lv_cache.h"     /* lv_image_cache_drop */
 #include "ui_internal.h"
 
 static const ui_theme_t THEMES[] = {
@@ -125,18 +130,202 @@ static void icon_style(lv_style_t *s, bool weather, int px, uint32_t color)
     text_style(s, ui_icon_font(weather, px), color);
 }
 
-static void apply(const ui_theme_t *t)
+/* ------------------------------------------------------------ Background --- */
+
+/*
+ * The screen background is the theme's colour or gradient, or the image the user chose for
+ * the theme (ui.backgrounds). One image is kept, decoded to the screen's size (in PSRAM on
+ * the device): the current theme's. Drawing it is a copy of 1.8 MB per full repaint, about
+ * 23 ms on the device (uibench); a gradient or colour is cheaper.
+ */
+#define BG_W        1920
+#define BG_H        480
+#define BG_SETTING  "ui.backgrounds"
+#define BG_LIST_MAX 400
+
+static uint16_t *s_bg_px;
+static lv_image_dsc_t s_bg_img;
+static char s_bg_key[UI_BG_NAME_MAX + 16];      /* what s_bg_px holds, "file:lake.jpg" */
+static char s_bg_err[UI_BG_NAME_MAX + 80];
+
+const char *ui_background_error(void)
+{
+    return s_bg_err;
+}
+
+/* Calls fn for each "Theme=file" entry of the setting; stops when it returns true. */
+static void bg_entries(bool (*fn)(const char *theme, size_t theme_len, const char *file, size_t file_len, void *ctx),
+                       void *ctx)
+{
+    char list[BG_LIST_MAX] = "";
+    if (settings_get_value(BG_SETTING, list, sizeof(list), false) != ESP_OK) {
+        return;
+    }
+    for (const char *p = list; *p;) {
+        const char *end = strchr(p, ';');
+        const size_t len = end ? (size_t)(end - p) : strlen(p);
+        const char *eq = memchr(p, '=', len);
+        if (eq && fn(p, (size_t)(eq - p), eq + 1, len - (size_t)(eq - p) - 1, ctx)) {
+            return;
+        }
+        p += len + (end ? 1 : 0);
+    }
+}
+
+typedef struct {
+    const char *theme;
+    char *out;
+    size_t out_size;
+} bg_find_t;
+
+static bool bg_find(const char *theme, size_t theme_len, const char *file, size_t file_len, void *ctx)
+{
+    bg_find_t *f = ctx;
+    if (strlen(f->theme) != theme_len || strncasecmp(f->theme, theme, theme_len) != 0) {
+        return false;
+    }
+    snprintf(f->out, f->out_size, "%.*s", (int)file_len, file);
+    return true;
+}
+
+void ui_background_get(int theme, char *out, size_t out_size)
+{
+    out[0] = '\0';
+    if (theme >= 0 && theme < THEME_COUNT) {
+        bg_find_t f = { THEMES[theme].name, out, out_size };
+        bg_entries(bg_find, &f);
+    }
+}
+
+typedef struct {
+    const char *skip;
+    char *out;
+    size_t out_size;
+    bool full;
+} bg_build_t;
+
+static bool bg_keep(const char *theme, size_t theme_len, const char *file, size_t file_len, void *ctx)
+{
+    bg_build_t *b = ctx;
+    if (strlen(b->skip) == theme_len && strncasecmp(b->skip, theme, theme_len) == 0) {
+        return false;
+    }
+    const size_t used = strlen(b->out);
+    const int n = snprintf(b->out + used, b->out_size - used, "%s%.*s=%.*s", used ? ";" : "", (int)theme_len, theme,
+                           (int)file_len, file);
+    b->full |= n < 0 || (size_t)n >= b->out_size - used;
+    return b->full;
+}
+
+bool ui_background_set(int theme, const char *file)
+{
+    if (theme < 0 || theme >= THEME_COUNT || strchr(file, ';') || strchr(file, '=')) {
+        return false;
+    }
+    char list[BG_LIST_MAX] = "";
+    bg_build_t b = { THEMES[theme].name, list, sizeof(list), false };
+    bg_entries(bg_keep, &b);
+    if (file[0] && !b.full) {
+        const size_t used = strlen(list);
+        const int n = snprintf(list + used, sizeof(list) - used, "%s%s=%s", used ? ";" : "", THEMES[theme].name, file);
+        b.full = n < 0 || (size_t)n >= sizeof(list) - used;
+    }
+    if (b.full) {
+        snprintf(s_bg_err, sizeof(s_bg_err), "Too many backgrounds chosen");
+        return false;
+    }
+    /* The device's listener on ui.backgrounds calls ui_background_reload(). */
+    return settings_set_value(BG_SETTING, list) == ESP_OK;
+}
+
+static void bg_release(void)
+{
+    if (s_bg_px) {
+        lv_image_cache_drop(&s_bg_img);
+        lv_free(s_bg_px);
+        s_bg_px = NULL;
+    }
+    s_bg_key[0] = '\0';
+}
+
+static bool bg_alloc(void)
+{
+    if (!s_bg_px) {
+        s_bg_px = lv_malloc((size_t)BG_W * BG_H * sizeof(uint16_t));
+    }
+    if (!s_bg_px) {
+        snprintf(s_bg_err, sizeof(s_bg_err), "Out of memory for the background");
+    }
+    return s_bg_px != NULL;
+}
+
+/* Make s_bg_px hold the image theme idx shows. Returns false when it shows none. */
+static bool bg_prepare(int idx, const ui_theme_t *t)
+{
+    char file[UI_BG_NAME_MAX], key[sizeof(s_bg_key)];
+    ui_background_get(idx, file, sizeof(file));
+    const ui_host_t *host = ui_host();
+    if (file[0] && host->bg_load) {
+        snprintf(key, sizeof(key), "file:%s", file);
+        if (strcmp(key, s_bg_key) == 0) {
+            return true;
+        }
+        if (bg_alloc()) {
+            s_bg_key[0] = '\0';
+            char err[72] = "";
+            if (host->bg_load(file, s_bg_px, BG_W, BG_H, err, sizeof(err))) {
+                snprintf(s_bg_key, sizeof(s_bg_key), "%s", key);
+                s_bg_err[0] = '\0';
+                return true;
+            }
+            snprintf(s_bg_err, sizeof(s_bg_err), "%s: %s", file, err[0] ? err : "could not load");
+            LV_LOG_WARN("background %s", s_bg_err);
+        }
+    } else {
+        s_bg_err[0] = '\0';
+    }
+    bg_release();
+    return false;
+}
+
+static void screen_style(int idx, const ui_theme_t *t)
+{
+    st_reset(&g_st.screen);
+    lv_style_set_bg_color(&g_st.screen, C(t->bg));
+    lv_style_set_bg_opa(&g_st.screen, LV_OPA_COVER);    /* opaque, so LVGL skips what is behind a sheet */
+    if (bg_prepare(idx, t)) {
+        lv_image_cache_drop(&s_bg_img);
+        s_bg_img = (lv_image_dsc_t){
+            .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = BG_W, .h = BG_H,
+                        .stride = BG_W * sizeof(uint16_t) },
+            .data_size = (uint32_t)BG_W * BG_H * sizeof(uint16_t),
+            .data = (const uint8_t *)s_bg_px,
+        };
+        lv_style_set_bg_image_src(&g_st.screen, &s_bg_img);
+    } else if (t->bg_mode != UI_BG_FLAT) {
+        lv_style_set_bg_grad_color(&g_st.screen, C(t->bg2));
+        lv_style_set_bg_grad_dir(&g_st.screen, t->bg_mode == UI_BG_VERTICAL ? LV_GRAD_DIR_VER : LV_GRAD_DIR_HOR);
+    }
+}
+
+void ui_background_reload(void)
+{
+    if (!s_ready) {
+        return;
+    }
+    s_bg_key[0] = '\0';            /* the file may have changed on the card */
+    screen_style(s_theme, &THEMES[s_theme]);
+    lv_obj_report_style_change(&g_st.screen);
+}
+
+/* ----------------------------------------------------------------- Styles --- */
+
+static void apply(int idx, const ui_theme_t *t)
 {
     const ui_family_t fam = t->family;
 
     /* Screen background */
-    st_reset(&g_st.screen);
-    lv_style_set_bg_color(&g_st.screen, C(t->bg));
-    lv_style_set_bg_opa(&g_st.screen, LV_OPA_COVER);
-    if (t->bg_mode != UI_BG_FLAT) {
-        lv_style_set_bg_grad_color(&g_st.screen, C(t->bg2));
-        lv_style_set_bg_grad_dir(&g_st.screen, t->bg_mode == UI_BG_VERTICAL ? LV_GRAD_DIR_VER : LV_GRAD_DIR_HOR);
-    }
+    screen_style(idx, t);
 
     /* Cards */
     st_reset(&g_st.card);
@@ -269,7 +458,7 @@ static void apply(const ui_theme_t *t)
 void ui_theme_init(int idx)
 {
     s_theme = idx >= 0 && idx < THEME_COUNT ? idx : 0;
-    apply(&THEMES[s_theme]);
+    apply(s_theme, &THEMES[s_theme]);
     s_ready = true;
 }
 
@@ -279,6 +468,6 @@ void ui_theme_apply(int idx)
         return;
     }
     s_theme = idx;
-    apply(&THEMES[idx]);
+    apply(idx, &THEMES[idx]);
     lv_obj_report_style_change(NULL);
 }

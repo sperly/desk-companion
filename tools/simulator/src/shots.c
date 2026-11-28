@@ -13,6 +13,7 @@
 #include <strings.h>
 #include <time.h>
 
+#include "backgrounds.h"
 #include "lvgl.h"
 #include "settings.h"
 #include "ui.h"
@@ -120,6 +121,61 @@ static void host_import(char *msg, size_t n)
     snprintf(msg, n, "No DESK.CFG on the uSD card.");
 }
 
+/* Background images: the files on the uSD image when there is one (--sd), else two
+ * made-up pictures, so the shots show the feature without any files. */
+static bool s_bg_mock;
+
+static int host_bg_list(char (*names)[UI_BG_NAME_MAX], int max)
+{
+    const int n = backgrounds_list(names, max);
+    s_bg_mock = n == 0;
+    if (!s_bg_mock) {
+        return n;
+    }
+    static const char *const MOCK[] = { "sunset.jpg", "mountains.jpg" };
+    for (int i = 0; i < 2 && i < max; i++) {
+        snprintf(names[i], UI_BG_NAME_MAX, "%s", MOCK[i]);
+    }
+    return max < 2 ? max : 2;
+}
+
+static uint16_t rgb565(int r, int g, int b)
+{
+    return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+}
+
+/* A sunset: sky gradient, a sun and two ridges of hills. */
+static void mock_picture(uint16_t *px, int w, int h)
+{
+    for (int y = 0; y < h; y++) {
+        const int t = y * 255 / (h - 1);
+        for (int x = 0; x < w; x++) {
+            int r = 40 + (230 - 40) * t / 255, g = 30 + (120 - 30) * t / 255, b = 90 - 50 * t / 255;
+            const int dx = x - w * 7 / 10, dy = y - h * 55 / 100;
+            if (dx * dx + dy * dy < 90 * 90) {
+                r = 255, g = 210, b = 120;
+            }
+            const int hill1 = h * 70 / 100 + (int)(40 * __builtin_sin(x / 160.0));
+            const int hill2 = h * 82 / 100 + (int)(30 * __builtin_sin(x / 90.0 + 1.3));
+            if (y > hill2) {
+                r = 25, g = 18, b = 40;
+            } else if (y > hill1) {
+                r = 70, g = 40, b = 70;
+            }
+            px[y * w + x] = rgb565(r, g, b);
+        }
+    }
+}
+
+static bool host_bg_load(const char *name, uint16_t *px, int w, int h, char *err, size_t err_size)
+{
+    if (!s_bg_mock) {
+        return backgrounds_load(name, px, w, h, err, err_size);
+    }
+    mock_picture(px, w, h);
+    return true;
+}
+
 static void hold_corner(int32_t x, int32_t y)
 {
     s_touch.x = x;
@@ -196,7 +252,8 @@ int sim_shots(const char *dir, const char *only_theme)
     if (settings_init() != ESP_OK) {
         return 1;
     }
-    static const ui_host_t host = { .lock = host_lock, .unlock = host_unlock, .import_sd_config = host_import };
+    static const ui_host_t host = { .lock = host_lock, .unlock = host_unlock, .import_sd_config = host_import,
+                                    .bg_list = host_bg_list, .bg_load = host_bg_load };
     ui_set_host(&host);
     ui_init(0);
     ui_previews_run(UI_PREVIEW_DATA, NULL);
@@ -259,6 +316,24 @@ int sim_shots(const char *dir, const char *only_theme)
         ui_widgets_open();
         shot(d, dir, theme, "widgets");
         ui_close_sheets();
+
+        /* A background image on the first and on the glassy theme: the picker, then the pages. */
+        if (t == 0 || strcasecmp(theme, "Aurora") == 0) {
+            char names[2][UI_BG_NAME_MAX];
+            if (host_bg_list(names, 2) > 0) {
+                char value[UI_BG_NAME_MAX + 32];
+                snprintf(value, sizeof(value), "%s=%s", theme, names[0]);
+                settings_set_value("ui.backgrounds", value);
+                ui_background_reload();
+                ui_backgrounds_open();
+                shot(d, dir, theme, "background");
+                ui_close_sheets();
+                ui_show_page(0);
+                shot(d, dir, theme, "page1_background");
+                settings_unset("ui.backgrounds");
+                ui_background_reload();
+            }
+        }
     }
     if (!only_theme) {
         drag_demo(d, dir);

@@ -10,6 +10,12 @@
 void ui_theme_init(int idx);
 void ui_theme_apply(int idx);
 
+/* Background images (ui_theme.c): the file chosen for a theme ("" for none), choosing one
+ * (saved to ui.backgrounds; false if the setting is full), and why the last load failed. */
+void        ui_background_get(int theme, char *out, size_t out_size);
+bool        ui_background_set(int theme, const char *file);
+const char *ui_background_error(void);
+
 /* Widgets (ui_widget.c) */
 void ui_widgets_tick(void);
 int ui_core_page_n(void);

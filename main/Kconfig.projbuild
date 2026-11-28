@@ -5,4 +5,12 @@ menu "DeskCompanion Display (defaults)"
         range 0 100
         default 60
 
+    config DESK_UIBENCH_PROFILE
+        bool "uibench: profile LVGL drawing by task kind"
+        default n
+        help
+            Wraps LVGL's software draw functions so that the uibench console command can
+            show where drawing time goes (fills, borders, shadows, text, images). Costs a
+            little time per draw call; leave off in normal builds.
+
 endmenu

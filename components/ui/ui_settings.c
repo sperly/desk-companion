@@ -7,6 +7,7 @@
  *             with a keyboard, - / + steppers, Save and the page's own buttons), or the
  *             widget's own sheet (ui_settings_page_t.open).
  *   widgets   which compiled-in widgets are on the dashboard, and a layout reset.
+ *   background  the background image of the current theme, from the files the host lists.
  *
  * Values are read and written through the settings registry; the device applies them
  * with its own listeners. Everything uses the shared styles, so it restyles with the
@@ -46,6 +47,14 @@ static int s_sheet_n;
 
 static lv_obj_t *s_settings;
 static lv_obj_t *s_tiles[MAX_THEMES];
+static lv_obj_t *s_bg_value;            /* the background tile's file name */
+
+/* Background sheet: "None" and the image files, for the current theme. */
+#define BG_FILES_MAX 32
+static lv_obj_t *s_bg_sheet, *s_bg_list, *s_bg_title, *s_bg_status;
+static char s_bg_files[BG_FILES_MAX][UI_BG_NAME_MAX];
+static lv_obj_t *s_bg_tiles[BG_FILES_MAX + 1];  /* [0] = None */
+static int s_bg_n;
 static lv_obj_t *s_bar, *s_bright_value;
 
 /* A card on the settings screen (a core page or a widget's), and its generated sheet
@@ -216,6 +225,7 @@ void ui_sheet_open(lv_obj_t *sheet)
 
 static void open_page(int idx);
 static void open_widgets(void);
+static void open_backgrounds(void);
 static void widgets_refresh(void);
 static void dashboard_refresh(void);
 static void pages_refresh(void);
@@ -232,6 +242,12 @@ static void tile_cb(lv_event_t *e)
     /* The device's listener on ui.theme switches the theme. */
     settings_set_value("ui.theme", ui_theme_name(idx));
     ui_settings_refresh();
+}
+
+static void background_tile_cb(lv_event_t *e)
+{
+    (void)e;
+    open_backgrounds();
 }
 
 static void brightness_cb(lv_event_t *e)
@@ -302,6 +318,20 @@ static void build_theme_card(lv_obj_t *parent)
             lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
         }
     }
+
+    /* The current theme's background image. */
+    lv_obj_t *bg = plain_box(row);
+    lv_obj_add_style(bg, &g_st.btn, 0);
+    lv_obj_add_flag(bg, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(bg, 230, 96);
+    lv_obj_set_style_radius(bg, 16, 0);
+    lv_obj_set_style_pad_hor(bg, 14, 0);
+    lv_obj_set_style_pad_ver(bg, 10, 0);
+    lv_obj_set_flex_flow(bg, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(bg, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_add_event_cb(bg, background_tile_cb, LV_EVENT_CLICKED, NULL);
+    ui_label(bg, &g_st.heading, "BACKGROUND");
+    s_bg_value = ui_one_line(bg, &g_st.text_strong, "");
 }
 
 static void build_brightness_card(lv_obj_t *parent)
@@ -968,6 +998,91 @@ static void refresh_timer_cb(lv_timer_t *t)
     }
 }
 
+/* ========================================================= Background sheet == */
+
+static void bg_refresh(void)
+{
+    if (!s_bg_sheet) {
+        return;
+    }
+    const int theme = ui_get_theme();
+    char cur[UI_BG_NAME_MAX];
+    ui_background_get(theme, cur, sizeof(cur));
+    char title[96];
+    snprintf(title, sizeof(title), "For the %s theme. JPEG files from the folder backgrounds on the uSD card.",
+             ui_theme_name(theme));
+    lv_label_set_text(s_bg_title, title);
+    for (int i = 0; i <= s_bg_n; i++) {
+        const bool sel = i == 0 ? !cur[0] : strcmp(cur, s_bg_files[i - 1]) == 0;
+        lv_obj_set_style_border_width(s_bg_tiles[i], sel ? 5 : 0, 0);
+        lv_obj_set_style_border_color(s_bg_tiles[i], C(ui_theme_current()->accent), 0);
+    }
+    const char *err = ui_background_error();
+    if (err[0]) {
+        lv_label_set_text(s_bg_status, err);
+    } else if (!s_bg_n) {
+        lv_label_set_text(s_bg_status, "No images found. Put JPEG files in a folder named backgrounds on the uSD card.");
+    } else {
+        lv_label_set_text(s_bg_status, "");
+    }
+}
+
+static void bg_choose_cb(lv_event_t *e)
+{
+    const int i = (int)(intptr_t)lv_event_get_user_data(e);
+    ui_background_set(ui_get_theme(), i == 0 ? "" : s_bg_files[i - 1]);
+    bg_refresh();
+}
+
+static lv_obj_t *bg_tile(int i, const char *text)
+{
+    lv_obj_t *t = ui_button(s_bg_list, 340, 72, &g_st.btn);
+    lv_obj_set_style_pad_hor(t, 18, 0);
+    lv_obj_t *l = ui_one_line(t, &g_st.text_strong, text);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_add_event_cb(t, bg_choose_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    return t;
+}
+
+static void build_backgrounds(void)
+{
+    s_bg_sheet = ui_sheet_create("BACKGROUND");
+    s_bg_title = ui_label(s_bg_sheet, &g_st.text_muted, "");
+    lv_obj_set_pos(s_bg_title, MARGIN, MARGIN + 84);
+
+    /* The tiles wrap into rows and scroll up and down when there are many. */
+    s_bg_list = ui_row(s_bg_sheet);
+    lv_obj_set_pos(s_bg_list, MARGIN, MARGIN + 130);
+    lv_obj_set_size(s_bg_list, SCREEN_W - 2 * MARGIN, SCREEN_H - 2 * MARGIN - 130 - 44);
+    lv_obj_set_flex_flow(s_bg_list, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_style_pad_gap(s_bg_list, 14, 0);
+    lv_obj_add_flag(s_bg_list, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_scroll_dir(s_bg_list, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(s_bg_list, LV_SCROLLBAR_MODE_ACTIVE);
+    lv_obj_add_style(s_bg_list, &g_st.divider, LV_PART_SCROLLBAR);
+
+    s_bg_status = ui_one_line(s_bg_sheet, &g_st.text_muted, "");
+    lv_obj_set_pos(s_bg_status, MARGIN, SCREEN_H - MARGIN - 36);
+    lv_obj_set_width(s_bg_status, SCREEN_W - 2 * MARGIN);
+}
+
+/* The files are listed again on every open: the card may have changed. */
+static void open_backgrounds(void)
+{
+    if (!s_bg_sheet) {
+        build_backgrounds();
+    }
+    lv_obj_clean(s_bg_list);
+    s_bg_n = s_host.bg_list ? s_host.bg_list(s_bg_files, BG_FILES_MAX) : 0;
+    s_bg_tiles[0] = bg_tile(0, "None");
+    for (int i = 0; i < s_bg_n; i++) {
+        s_bg_tiles[i + 1] = bg_tile(i + 1, s_bg_files[i]);
+    }
+    lv_obj_scroll_to_y(s_bg_list, 0, LV_ANIM_OFF);
+    bg_refresh();
+    ui_sheet_open(s_bg_sheet);
+}
+
 /* ============================================================ Widgets sheet == */
 
 static void widgets_msg(const char *text)
@@ -1149,6 +1264,12 @@ void ui_settings_refresh(void)
         lv_obj_set_style_border_width(s_tiles[i], sel ? 5 : 2, 0);
         lv_obj_set_style_border_color(s_tiles[i], C(sel ? t->accent : t->divider), 0);
     }
+    char bg[UI_BG_NAME_MAX];
+    ui_background_get(cur, bg, sizeof(bg));
+    lv_label_set_text(s_bg_value, bg[0] ? bg : "None");
+    if (sheet_visible(s_bg_sheet)) {
+        bg_refresh();
+    }
 
     const int b = (int)settings_get_int("display.brightness", 60);
     lv_bar_set_value(s_bar, b, LV_ANIM_OFF);
@@ -1193,4 +1314,9 @@ const char *ui_settings_page_name(int idx)
 void ui_widgets_open(void)
 {
     open_widgets();
+}
+
+void ui_backgrounds_open(void)
+{
+    open_backgrounds();
 }

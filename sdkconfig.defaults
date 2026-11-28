@@ -37,6 +37,9 @@ CONFIG_LV_DEF_REFR_PERIOD=15
 # One draw thread: uibench measured it ~12% faster than two on this UI, and it
 # saves a 16 KB internal-RAM stack.
 CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=1
+# Shadow corners are cached up to 64 px (blur width + radius): the cards' 30 px
+# shadows were recomputed for every strip (Daylight full repaint 168 -> 134 ms).
+CONFIG_LV_DRAW_SW_SHADOW_CACHE_SIZE=64
 CONFIG_LV_FONT_MONTSERRAT_12=y
 CONFIG_LV_FONT_MONTSERRAT_14=y
 CONFIG_LV_FONT_MONTSERRAT_16=y

@@ -43,7 +43,7 @@ SHIM  := $(wildcard $(SIM)/src/*.c)
 REAL  := $(COMP)/settings/settings.c $(COMP)/net/net_settings.c $(COMP)/audio/sounds.c \
          $(wildcard $(COMP)/location/*.c) \
          $(wildcard $(COMP)/ui/*.c) $(ROOT)/main/ui_bridge.c $(ROOT)/main/core_settings.c \
-         $(ROOT)/main/sd_config.c $(WIDGET_SRC)
+         $(ROOT)/main/sd_config.c $(ROOT)/main/backgrounds.c $(WIDGET_SRC)
 LVSRC := $(shell find $(LVGL)/src -name '*.c' -not -path '*/drivers/*' -not -path '*/test/*') \
          $(wildcard $(LVGL)/src/drivers/sdl/*.c)
 
@@ -57,7 +57,7 @@ OBJS  := $(patsubst $(SIM)/src/%.c,$(BUILD)/sim/%.o,$(SHIM)) \
          $(BUILD)/fonts.o
 
 # Firmware code that uses /sdcard runs against the FAT image through the VFS shim.
-$(BUILD)/obj/widgets/spotify/art_cache.o $(BUILD)/obj/main/sd_config.o: CFLAGS += -include $(SIM)/include/sim_vfs.h
+$(BUILD)/obj/widgets/spotify/art_cache.o $(BUILD)/obj/main/sd_config.o $(BUILD)/obj/main/backgrounds.o: CFLAGS += -include $(SIM)/include/sim_vfs.h
 $(BUILD)/sim/sdcard_sim.o: CFLAGS += -I$(FATFS)
 
 # The firmware embeds the fonts with EMBED_FILES; here they are linked as binary blobs

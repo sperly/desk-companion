@@ -12,17 +12,25 @@
  * frame buffer. Only the DSI transfer is missing; the DMA does that, not the CPU.
  *
  * It runs:
- *   1. Full repaints of every page and every theme, with the adapter's setup as board.c
- *      configures it (one internal-RAM draw buffer of 50 rows, CPU rotation).
- *   2. The same full repaints with other draw-buffer setups: 20 rows, PSRAM, PPA.
+ *   1. Full repaints of every page and every theme with the setup board.c configures
+ *      (PSRAM draw buffer of 160 rows, PPA rotation), then every theme with a made-up
+ *      background image (ui.backgrounds is put back afterwards).
+ *   2. The same full repaints with other draw-buffer setups: internal RAM, 20 to 480 rows,
+ *      CPU or PPA rotation, and "async": two draw buffers, the PPA rotating one strip while
+ *      LVGL draws the next (the adapter does not do this; it shows what it would gain).
  *   3. A live run: the dashboard running normally for a few seconds per page, to see
  *      how busy the LVGL task is when nothing but the clock changes.
+ *   4. The background images again with the adapter's PPA fills and blends.
+ *
+ * Every table is followed by where the time goes: the flush in its parts, and with
+ * CONFIG_DESK_UIBENCH_PROFILE (ui_bench_prof.c) the drawing by kind of draw task.
  *
  * The host has no lock, so ui_lock() returns false and the services never touch LVGL
  * from their own tasks while the benchmark runs.
  */
 
 #include "ui_bench.h"
+#include "ui_bench_prof.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -40,6 +48,7 @@
 #include "freertos/task.h"
 #include "lvgl.h"
 #include "net.h"
+#include "settings.h"
 #include "ui.h"
 
 #define BENCH_W          1920    /* logical, as the UI sees it */
@@ -61,7 +70,7 @@ void display_rotate_copy_region(const void *src, void *dst_fb, uint16_t lv_x_sta
                                 uint16_t lv_x_end, uint16_t lv_y_end, uint16_t src_stride_px, uint16_t hor_res,
                                 uint16_t ver_res, esp_lv_adapter_rotation_t rotation, uint8_t color_bytes,
                                 int block_size_small, int block_size_large, bool swap_rgb565);
-/* The adapter's PPA fills and blends (what enable_ppa_accel turns on). */
+/* The adapter's PPA fills and blends (enable_ppa_accel): hands large copies to the PPA. */
 void lvgl_port_ppa_v9_init(lv_display_t *display);
 #define BLOCK_SMALL 32           /* the adapter's defaults */
 #define BLOCK_LARGE 256
@@ -73,22 +82,32 @@ typedef struct {
     int rows;
     bool psram;
     bool ppa;
+    bool async;      /* two draw buffers; the PPA rotates one strip while LVGL draws the next */
 } setup_t;
 
 static const setup_t SETUPS[] = {
-    { "int 50 cpu",   50, false, false },     /* the adapter's default */
-    { "int 50 ppa",   50, false, true  },
-    { "int 20 cpu",   20, false, false },
-    { "int 20 ppa",   20, false, true  },
-    { "psram 50 cpu", 50, true,  false },
-    { "psram 50 ppa", 50, true,  true  },     /* what board.c sets up */
+    { "int 50 cpu",   50, false, false, false },     /* the adapter's default */
+    { "int 50 ppa",   50, false, true, false },
+    { "int 20 cpu",   20, false, false, false },
+    { "int 20 ppa",   20, false, true, false },
+    { "psram 50 cpu", 50, true,  false, false },
+    { "psram 50 ppa", 50, true,  true, false },
+    { "psram 100 ppa", 100, true, true, false },
+    { "psram 160 ppa", 160, true, true, false },   /* what board.c sets up */
+    { "psram 240 ppa", 240, true, true, false },
+    { "psram 480 ppa", 480, true, true, false },     /* the whole screen in one go */
+    { "psram 50 async", 50, true, true, true },
+    { "psram 100 async", 100, true, true, true },
 };
 #define SETUP_N (int)(sizeof(SETUPS) / sizeof(SETUPS[0]))
 
 static const setup_t *s_setup;
 static uint8_t *s_buf;           /* the display's draw buffer now */
 static size_t s_buf_bytes;
-static uint8_t *s_psram_buf;     /* reused: one of each kind, taken at the start */
+static uint8_t *s_psram_buf;     /* reused: one of each kind, taken at the start (PSRAM: 480 rows) */
+static uint8_t *s_psram_buf2;    /* the second PSRAM buffer for the async setups (100 rows) */
+static volatile bool s_async_busy;
+static lv_display_t *s_disp;
 static uint8_t *s_int_buf;       /* internal, before LVGL takes its share */
 static int s_int_rows;
 static uint8_t *s_fb;            /* the panel's frame buffer, 480 x 1920 */
@@ -107,6 +126,9 @@ typedef struct {
     uint64_t flush_us_sum;
     uint64_t px_sum;             /* pixels flushed in all frames of the step */
     uint64_t switch_us;          /* wall time of the switch call, 0 for a plain repaint */
+    uint64_t strip_sync_us;      /* the flush, in parts: strip cache writeback, */
+    uint64_t rotate_us;          /* rotation into the frame buffer, */
+    uint64_t fb_sync_us;         /* and the frame buffer sync after the last strip */
 } step_t;
 
 static step_t s_step;
@@ -125,7 +147,7 @@ static size_t align_up(size_t n)
     return (n + ALIGN - 1) & ~(size_t)(ALIGN - 1);
 }
 
-static void rotate_ppa(const uint8_t *src, const lv_area_t *a, uint32_t src_stride_px)
+static void rotate_ppa(const uint8_t *src, const lv_area_t *a, uint32_t src_stride_px, lv_display_t *async_disp)
 {
     const uint32_t w = lv_area_get_width(a), h = lv_area_get_height(a);
     ppa_srm_rotation_angle_t angle = PPA_SRM_ROTATION_ANGLE_0;
@@ -161,16 +183,37 @@ static void rotate_ppa(const uint8_t *src, const lv_area_t *a, uint32_t src_stri
         .rotation_angle = angle,
         .scale_x = 1.0f,
         .scale_y = 1.0f,
-        .mode = PPA_TRANS_MODE_BLOCKING,
+        .mode = async_disp ? PPA_TRANS_MODE_NON_BLOCKING : PPA_TRANS_MODE_BLOCKING,
+        .user_data = async_disp,
     };
+    if (async_disp) {
+        s_async_busy = true;
+    }
     if (ppa_do_scale_rotate_mirror(s_ppa, &op) != ESP_OK) {
         s_ppa_errors++;
+        if (async_disp) {
+            s_async_busy = false;
+            lv_display_flush_ready(async_disp);
+        }
     }
+}
+
+/* The PPA finished an async rotation: LVGL may reuse that draw buffer. */
+static bool IRAM_ATTR ppa_done(ppa_client_handle_t client, ppa_event_data_t *event, void *user_data)
+{
+    (void)client;
+    (void)event;
+    if (user_data) {
+        s_async_busy = false;
+        lv_display_flush_ready((lv_display_t *)user_data);
+    }
+    return false;
 }
 
 static void bench_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
 {
     const int64_t t0 = esp_timer_get_time();
+    int64_t t1, t2, t3;
     const uint32_t w = lv_area_get_width(area), h = lv_area_get_height(area);
     s_frame_px += (uint64_t)w * h;
 
@@ -179,19 +222,33 @@ static void bench_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_m
         stride = w * BENCH_BPP;
     }
     esp_cache_msync(px_map, stride * h, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+    t1 = esp_timer_get_time();
 
+    if (s_setup->async && s_ppa) {
+        /* Start the rotation and return: ppa_done() releases the buffer. The frame buffer
+         * sync waits for the last strip in on_render_ready(). */
+        rotate_ppa(px_map, area, stride / BENCH_BPP, disp);
+        s_step.strip_sync_us += (uint64_t)(t1 - t0);
+        s_frame_flush_us += (uint64_t)(esp_timer_get_time() - t0);
+        return;
+    }
     if (s_setup->ppa && s_ppa) {
-        rotate_ppa(px_map, area, stride / BENCH_BPP);
+        rotate_ppa(px_map, area, stride / BENCH_BPP, NULL);
     } else {
         display_rotate_copy_region(px_map, s_fb, area->x1, area->y1, area->x2, area->y2, stride / BENCH_BPP,
                                    PHYS_W, PHYS_H, s_rotation, BENCH_BPP, BLOCK_SMALL, BLOCK_LARGE, false);
     }
+    t2 = esp_timer_get_time();
     if (lv_display_flush_is_last(disp)) {
         /* As the adapter does before handing the frame to the DSI. */
-        esp_cache_msync(s_fb, s_fb_bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+        esp_cache_msync(s_fb, s_fb_bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
         esp_cache_msync(s_fb, s_fb_bytes, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
     }
-    s_frame_flush_us += (uint64_t)(esp_timer_get_time() - t0);
+    t3 = esp_timer_get_time();
+    s_step.strip_sync_us += (uint64_t)(t1 - t0);
+    s_step.rotate_us += (uint64_t)(t2 - t1);
+    s_step.fb_sync_us += (uint64_t)(t3 - t2);
+    s_frame_flush_us += (uint64_t)(t3 - t0);
     lv_display_flush_ready(disp);
 }
 
@@ -211,6 +268,17 @@ static void on_render_ready(lv_event_t *e)
         return;
     }
     s_frame_open = false;
+    if (s_setup->async) {
+        /* LVGL does not wait for the last strip; the frame is done when the PPA is. */
+        const int64_t w0 = esp_timer_get_time();
+        while (s_async_busy) {
+        }
+        esp_cache_msync(s_fb, s_fb_bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+        esp_cache_msync(s_fb, s_fb_bytes, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+        const int64_t w1 = esp_timer_get_time();
+        s_step.rotate_us += (uint64_t)(w1 - w0);   /* the rotation not hidden behind drawing */
+        s_frame_flush_us += (uint64_t)(w1 - w0);
+    }
     const uint64_t us = (uint64_t)(esp_timer_get_time() - s_frame_start_us);
     s_step.frames++;
     s_step.total_us_sum += us;
@@ -233,6 +301,7 @@ static void step_begin(const char *name)
 {
     memset(&s_step, 0, sizeof(s_step));
     strlcpy(s_step.name, name, sizeof(s_step.name));
+    prof_reset();
 }
 
 /* ---------------------------------------------------------------- Tables --- */
@@ -243,6 +312,8 @@ typedef struct {
     double   draw_ms, flush_ms, total_ms, max_ms;
     double   mpx;
     double   switch_ms;
+    double   strip_sync_ms, rotate_ms, fb_sync_ms;  /* per frame */
+    double   prof_ms[PROF_N];                       /* per frame, by draw task kind */
 } row_t;
 
 static row_t s_rows[MAX_ROWS];
@@ -260,6 +331,15 @@ static row_t step_row(void)
         r.draw_ms = r.total_ms - r.flush_ms;
         r.max_ms = s_step.total_us_max / 1000.0;
         r.mpx = s_step.px_sum / (double)s_step.frames / 1e6;
+        r.strip_sync_ms = s_step.strip_sync_us / (double)s_step.frames / 1000.0;
+        r.rotate_ms = s_step.rotate_us / (double)s_step.frames / 1000.0;
+        r.fb_sync_ms = s_step.fb_sync_us / (double)s_step.frames / 1000.0;
+        prof_t p;
+        prof_get(&p);
+        const double hz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ * 1e6;
+        for (int i = 0; i < PROF_N; i++) {
+            r.prof_ms[i] = p.cycles[i] * 1000.0 / hz / s_step.frames;
+        }
     }
     return r;
 }
@@ -292,6 +372,44 @@ static void print_row(const row_t *r)
     }
 }
 
+/* Where a frame's time goes: the flush in its parts, and the drawing by task kind
+ * (inclusive: blending happens inside fills, borders and letters, glyphs inside labels). */
+static void print_breakdown(const row_t *rows, int n)
+{
+    bool prof = false;
+    for (int i = 0; i < n; i++) {
+        for (int k = 0; k < PROF_N; k++) {
+            prof |= rows[i].prof_ms[k] > 0;
+        }
+    }
+    printf("\n%-14s %6s %6s %6s", "ms per frame", "strip", "rotate", "fbsync");
+    if (prof) {
+        printf(" | %6s %6s %6s %6s %6s %6s | %6s %6s %6s", "fill", "border", "shadow", "label", "image", "rest",
+               "other", "blend", "glyph");
+    }
+    printf("\n");
+    for (int i = 0; i < n; i++) {
+        const row_t *r = &rows[i];
+        if (!r->frames) {
+            continue;
+        }
+        printf("%-14s %6.1f %6.1f %6.1f", r->name, r->strip_sync_ms, r->rotate_ms, r->fb_sync_ms);
+        if (prof) {
+            const double *m = r->prof_ms;
+            const double rest = m[PROF_LAYER] + m[PROF_MASK] + m[PROF_ARC] + m[PROF_LINE] + m[PROF_TRIANGLE];
+            const double tasks = m[PROF_FILL] + m[PROF_BORDER] + m[PROF_SHADOW] + m[PROF_LABEL] + m[PROF_IMAGE] + rest;
+            printf(" | %6.1f %6.1f %6.1f %6.1f %6.1f %6.1f | %6.1f %6.1f %6.1f", m[PROF_FILL], m[PROF_BORDER],
+                   m[PROF_SHADOW], m[PROF_LABEL], m[PROF_IMAGE], rest, r->draw_ms - tasks, m[PROF_BLEND],
+                   m[PROF_GLYPH_BMP] + m[PROF_GLYPH_DSC]);
+        }
+        printf("\n");
+    }
+    if (prof) {
+        printf("other: drawing time outside the draw tasks (layout, styles, LVGL's bookkeeping).\n");
+        printf("blend and glyph are inside the columns before them.\n");
+    }
+}
+
 static void print_heap(const char *when)
 {
     printf("uibench: %s: internal free %u KB, largest block %u KB; PSRAM free %u KB\n", when,
@@ -311,7 +429,8 @@ static size_t buf_bytes(int rows)
  * PSRAM for 50 rows, and internal for the most rows (50 or 20) that fit in one block. */
 static bool buffers_take(void)
 {
-    s_psram_buf = heap_caps_aligned_alloc(ALIGN, buf_bytes(50), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_psram_buf = heap_caps_aligned_alloc(ALIGN, buf_bytes(480), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_psram_buf2 = heap_caps_aligned_alloc(ALIGN, buf_bytes(100), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     const uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT;
     printf("uibench: internal largest block %u KB; 50 rows need %u KB, 20 rows %u KB\n",
            (unsigned)(heap_caps_get_largest_free_block(caps) / 1024), (unsigned)(buf_bytes(50) / 1024),
@@ -332,18 +451,71 @@ static bool setup_apply(lv_display_t *disp, const setup_t *st)
                (unsigned)(buf_bytes(st->rows) / 1024));
         return false;
     }
+    if (st->async && !s_psram_buf2) {
+        printf("%-14s no second PSRAM buffer: skipped\n", st->name);
+        return false;
+    }
     if (st->ppa && !s_ppa) {
         printf("%-14s no PPA client: skipped\n", st->name);
         return false;
     }
     s_buf_bytes = buf_bytes(st->rows);
-    lv_display_set_buffers(disp, buf, NULL, s_buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_buffers(disp, buf, st->async ? s_psram_buf2 : NULL, s_buf_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
     s_buf = buf;
     s_setup = st;
     return true;
 }
 
 /* ------------------------------------------------------------------ Runs --- */
+
+/* A made-up background image for the bench (no uSD card needed): bands of colour. */
+static int bench_bg_list(char (*names)[UI_BG_NAME_MAX], int max)
+{
+    if (max > 0) {
+        strlcpy(names[0], "bench.jpg", UI_BG_NAME_MAX);
+    }
+    return max > 0 ? 1 : 0;
+}
+
+static bool bench_bg_load(const char *name, uint16_t *px, int w, int h, char *err, size_t err_size)
+{
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            px[y * w + x] = (uint16_t)(((x >> 4) & 0x1F) << 11 | ((y >> 3) & 0x3F) << 5 | ((x + y) >> 6 & 0x1F));
+        }
+    }
+    return true;
+}
+
+/* Each theme with the made-up background image: the image is copied, the theme's own
+ * background is not drawn. The user's ui.backgrounds is put back afterwards. */
+static void run_theme_images(lv_display_t *disp)
+{
+    char saved[400] = "";
+    const bool had = settings_get_value("ui.backgrounds", saved, sizeof(saved), false) == ESP_OK && saved[0];
+    const int themes = ui_theme_count();
+    for (int t = 0; t < themes; t++) {
+        char name[24], value[48];
+        snprintf(name, sizeof(name), "%.14s+image", ui_theme_name(t));
+        snprintf(value, sizeof(value), "%s=bench.jpg", ui_theme_name(t));
+        settings_set_value("ui.backgrounds", value);
+        step_begin(name);
+        const int64_t t0 = esp_timer_get_time();
+        ui_set_theme(t);
+        repaint_once(disp);
+        s_step.switch_us = (uint64_t)(esp_timer_get_time() - t0);
+        for (int i = 1; i < FRAMES_PER_THEME; i++) {
+            repaint_once(disp);
+        }
+        step_end();
+    }
+    if (had) {
+        settings_set_value("ui.backgrounds", saved);
+    } else {
+        settings_unset("ui.backgrounds");
+    }
+    ui_background_reload();
+}
 
 static void run_pages_and_themes(lv_display_t *disp)
 {
@@ -447,6 +619,9 @@ static void bench_task(void *arg)
     const ppa_client_config_t pc = { .oper_type = PPA_OPERATION_SRM, .max_pending_trans_num = 1 };
     if (ppa_register_client(&pc, &s_ppa) != ESP_OK) {
         s_ppa = NULL;
+    } else {
+        const ppa_event_callbacks_t cbs = { .on_trans_done = ppa_done };
+        ppa_client_register_event_callbacks(s_ppa, &cbs);
     }
 
     if (!buffers_take()) {
@@ -463,13 +638,16 @@ static void bench_task(void *arg)
     lv_display_add_event_cb(disp, on_render_ready, LV_EVENT_RENDER_READY, NULL);
 
     /* The setup board.c uses, or the nearest that exists. */
-    if (!setup_apply(disp, &SETUPS[5])) {
-        setup_apply(disp, &SETUPS[4]);
+    if (!setup_apply(disp, &SETUPS[7])) {
+        setup_apply(disp, &SETUPS[5]);
     }
     print_heap("after lv_init");
 
     core_cfg_t cfg;
     core_settings(&cfg);
+    /* No lock: ui_lock() stays false, so the services leave LVGL alone (see the top). */
+    static const ui_host_t host = { .bg_list = bench_bg_list, .bg_load = bench_bg_load };
+    ui_set_host(&host);
     ui_init(cfg.theme);
     print_heap("after ui_init");
     const int original_theme = ui_get_theme();
@@ -489,59 +667,61 @@ static void bench_task(void *arg)
 
     /* 1. Pages and themes with the setup in use. */
     run_pages_and_themes(disp);
+    run_theme_images(disp);
     ui_set_theme(original_theme);
     printf("\nFull repaints, %s (%u KB draw buffer):\n", s_setup->name, (unsigned)(s_buf_bytes / 1024));
     print_header("step");
     for (int i = 0; i < s_row_count; i++) {
         print_row(&s_rows[i]);
     }
+    print_breakdown(s_rows, s_row_count);
 
     /* 2. Each draw-buffer setup, every page. */
     printf("\nFull repaints of every page, by draw buffer (rows, memory, rotation):\n");
     print_header("setup");
+    row_t setup_rows[SETUP_N];
+    int setup_n = 0;
     for (int i = 0; i < SETUP_N; i++) {
         if (!setup_apply(disp, &SETUPS[i])) {
             continue;
         }
         repaint_once(disp);                     /* settle after the switch */
         s_ppa_errors = 0;
-        row_t r;
-        run_setup(disp, &SETUPS[i], &r);
-        print_row(&r);
+        row_t *r = &setup_rows[setup_n++];
+        run_setup(disp, &SETUPS[i], r);
+        print_row(r);
         if (s_ppa_errors) {
             printf("%-14s %u PPA errors\n", "", (unsigned)s_ppa_errors);
         }
     }
+    print_breakdown(setup_rows, setup_n);
 
     /* 3. Live, with the setup board.c uses. */
-    if (setup_apply(disp, &SETUPS[5]) || setup_apply(disp, &SETUPS[4])) {
+    if (setup_apply(disp, &SETUPS[7]) || setup_apply(disp, &SETUPS[5])) {
         printf("\nLive, %s, %d s per page (draw + flush of what changed):", s_setup->name,
                LIVE_MS_PER_PAGE / 1000);
         run_live(disp);
     }
 
-    /* 4. The same with the adapter's PPA fills and blends. Last: once installed, it stays. */
-    lvgl_port_ppa_v9_init(disp);
-    printf("\nWith PPA fills and blends (enable_ppa_accel), %d draw threads:\n", LV_DRAW_SW_DRAW_UNIT_CNT);
-    print_header("setup");
-    for (int i = 0; i < SETUP_N; i++) {
-        if (!setup_apply(disp, &SETUPS[i])) {
-            continue;
-        }
-        repaint_once(disp);
-        row_t r;
-        run_setup(disp, &SETUPS[i], &r);
-        print_row(&r);
-    }
-    if (setup_apply(disp, &SETUPS[5])) {
+    /* 4. Background images with the adapter's PPA fills and blends, which copy large images
+     *    with the PPA. Last: once installed, it stays. */
+    if (setup_apply(disp, &SETUPS[7])) {
+        lvgl_port_ppa_v9_init(disp);
         s_row_count = 0;
-        run_pages_and_themes(disp);
+        step_begin("Midnight");
+        ui_set_theme(0);
+        for (int i = 0; i < FRAMES_PER_THEME; i++) {
+            repaint_once(disp);
+        }
+        step_end();
+        run_theme_images(disp);
         ui_set_theme(original_theme);
-        printf("\nPages and themes, %s, with PPA fills and blends:\n", s_setup->name);
+        printf("\nWith PPA fills and blends (enable_ppa_accel), %s:\n", s_setup->name);
         print_header("step");
         for (int i = 0; i < s_row_count; i++) {
             print_row(&s_rows[i]);
         }
+        print_breakdown(s_rows, s_row_count);
     }
     print_heap("end");
 
@@ -551,6 +731,7 @@ static void bench_task(void *arg)
 done:
     heap_caps_free(s_fb);
     heap_caps_free(s_psram_buf);
+    heap_caps_free(s_psram_buf2);
     heap_caps_free(s_int_buf);
     if (s_ppa) {
         ppa_unregister_client(s_ppa);

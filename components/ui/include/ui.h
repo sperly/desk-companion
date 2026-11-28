@@ -31,6 +31,15 @@ const char *ui_theme_description(int idx);  /* one line */
 void        ui_set_theme(int idx);          /* switches everything live */
 int         ui_get_theme(void);
 
+/*
+ * Background images. Each theme can show an image instead of its own background: the
+ * setting ui.backgrounds maps theme names to file names, "Midnight=lake.jpg;Aurora=sky.jpg".
+ * The host lists and decodes the files (ui_host_t.bg_list, bg_load); the user picks them in
+ * Settings > Theme > Background. Call ui_background_reload() when ui.backgrounds changes.
+ */
+#define UI_BG_NAME_MAX 64
+void ui_background_reload(void);
+
 /* ---- Pages ---- */
 
 int  ui_page_count(void);
@@ -70,6 +79,10 @@ typedef struct {
     void (*unlock)(void);
     /* Import DESK.CFG from the uSD card (see main/sd_config.h). Writes a one-line result. */
     void (*import_sd_config)(char *msg, size_t msg_size);
+    /* Background images: list the file names (returns how many), and decode one to
+     * w x h RGB565 pixels covering the screen. bg_load writes a short reason to err. */
+    int  (*bg_list)(char (*names)[UI_BG_NAME_MAX], int max);
+    bool (*bg_load)(const char *name, uint16_t *px, int w, int h, char *err, size_t err_size);
 } ui_host_t;
 
 void ui_set_host(const ui_host_t *host);
@@ -81,6 +94,7 @@ bool ui_settings_page_open(const char *name);   /* a settings sheet by widget or
 int  ui_settings_page_count(void);              /* cards on the Settings screen with a sheet ... */
 const char *ui_settings_page_name(int idx);     /* ... and their names, for the screenshots */
 void ui_widgets_open(void);                     /* which widgets are on the dashboard */
+void ui_backgrounds_open(void);                 /* background image of the current theme */
 void ui_close_sheets(void);                     /* hide every settings sheet */
 
 #ifdef __cplusplus
