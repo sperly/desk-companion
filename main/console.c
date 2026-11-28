@@ -5,6 +5,7 @@
  */
 
 #include "console.h"
+#include "ui_bench.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -333,6 +334,11 @@ static int cmd_theme(int argc, char **argv)
     return 0;
 }
 
+static int cmd_uibench(int argc, char **argv)
+{
+    return ui_bench_run();
+}
+
 static int cmd_uitest(int argc, char **argv)
 {
     if (!board_has_display()) {
@@ -486,6 +492,7 @@ esp_err_t desk_console_start(void)
     reg("netcheck", "DNS + raw NTP query from the device (diagnostics)", "[host]", cmd_netcheck);
     reg("theme", "List themes or switch the look of the UI", "[name]", cmd_theme);
     reg("uitest", "Show the display/touch hardware test screen", NULL, cmd_uitest);
+    reg("uibench", "Time how long the dashboard takes to draw, without a panel (once per boot)", NULL, cmd_uibench);
     reg("sd", "uSD card status; mount, unmount, test (write and read a file), or import DESK.CFG settings", "[mount|unmount|test|import]", cmd_sd);
     location_console();
     ui_widgets_console();           /* each widget built in adds its own commands */
