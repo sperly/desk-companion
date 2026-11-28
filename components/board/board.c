@@ -26,6 +26,7 @@
 #include "esp_lcd_mipi_dsi.h"
 #include "esp_lcd_ota7290b.h"
 #include "esp_lcd_touch_gt911.h"
+#include "esp_heap_caps.h"
 #include "esp_lv_adapter.h"
 
 static const char *TAG = "board";
@@ -262,6 +263,11 @@ static esp_err_t display_stack_init(void)
 {
     const esp_lv_adapter_rotation_t rotation = rotation_from_config();
 
+    /* What internal RAM is left for the display stack (the draw buffer is in PSRAM). */
+    ESP_LOGI(TAG, "Internal RAM before the display: %u KB free, largest block %u KB",
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
+
     ESP_RETURN_ON_ERROR(backlight_init(), TAG, "backlight");
     board_backlight_set(0);
 
@@ -283,6 +289,13 @@ static esp_err_t display_stack_init(void)
 
     esp_lv_adapter_display_config_t disp_cfg = ESP_LV_ADAPTER_DISPLAY_MIPI_DEFAULT_CONFIG(
             panel, io, BOARD_PANEL_NATIVE_W, BOARD_PANEL_NATIVE_H, rotation);
+    /* Draw buffer in PSRAM: 50 rows of 1920 px (187 KB) would take most of the internal
+     * RAM that Wi-Fi and the LVGL draw thread need, and uibench measured PSRAM with 50
+     * rows faster than internal RAM with the 20 rows that would fit. The flush rotates
+     * with PPA on its own. enable_ppa_accel (PPA fills and blends) stays off: uibench
+     * measured it 1-5 ms slower per full repaint, since this UI is mostly text,
+     * shadows and gradients. */
+    disp_cfg.profile.use_psram = true;
     lv_display_t *disp = esp_lv_adapter_register_display(&disp_cfg);
     ESP_RETURN_ON_FALSE(disp, ESP_FAIL, TAG, "register display failed");
 
