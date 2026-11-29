@@ -202,6 +202,22 @@ make -C tools/simulator shots               # screenshots of every screen and th
 SIM_SHOTS_RGB565=160 make -C tools/simulator shots  # the same, drawn as on the device (RGB565, strips)
 ```
 
+You can also create a writable FAT32 card image from the configured firmware CMake build:
+
+```sh
+cmake --build build --target sdimage        # creates build/sd.img (128 MiB)
+mmd -i build/sd.img ::/backgrounds          # create once; requires mtools
+mcopy -i build/sd.img /path/to/photo.jpg ::/backgrounds/
+mdir -i build/sd.img ::/backgrounds/
+make -C tools/simulator run SD=../../build/sd.img
+```
+
+Stop the simulator before editing the image. The `sdimage` target keeps an existing image
+and its files, including across firmware clean builds. Set the CMake cache variables
+`DESK_SD_IMAGE` and `DESK_SD_SIZE_MB` to change the path or initial size (minimum 64 MiB).
+Size changes apply only when creating a new image. Use short filenames such as `PHOTO.JPG`
+when long filename support is disabled in `sdkconfig`.
+
 The simulator builds the widgets that are switched on in `sdkconfig.defaults` and `sdkconfig`. It
 has stand-ins for hardware and ESP-IDF parts (display, Wi-Fi, audio, SD card, JPEG decoder). A
 widget that needs something the simulator cannot provide is marked as device-only.
