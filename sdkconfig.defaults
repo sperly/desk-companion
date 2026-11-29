@@ -40,6 +40,8 @@ CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=1
 # Shadow corners are cached up to 64 px (blur width + radius): the cards' 30 px
 # shadows were recomputed for every strip (Daylight full repaint 168 -> 134 ms).
 CONFIG_LV_DRAW_SW_SHADOW_CACHE_SIZE=64
+# Several shapes (fork option): the cards' and the clock flaps' shadows evicted each other.
+CONFIG_LV_DRAW_SW_SHADOW_CACHE_CNT=4
 # Vendored esp_lvgl_adapter (vendor/): two draw buffers, and the PPA rotates one strip
 # while LVGL draws the next.
 CONFIG_ESP_LVGL_ADAPTER_PARTIAL_ROTATE_ASYNC=y

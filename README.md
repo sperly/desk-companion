@@ -48,6 +48,10 @@ that is off is not compiled, and its settings and console commands do not exist.
 
 ## Build and flash
 
+LVGL is a git submodule (`vendor/lvgl`): a fork of LVGL 9.6 with rendering speedups, described in
+its `README_DESK_COMPANION.md`. Clone with `git clone --recursive`, or run
+`git submodule update --init` in an existing clone.
+
 ### Option 1: Docker (nothing to install but Docker)
 
 ```sh
@@ -195,6 +199,7 @@ make -C tools/simulator run                 # build and start it
 make -C tools/simulator sdimage             # create an empty FAT32 card image (build/sd.img)
 make -C tools/simulator run SD=build/sd.img # start with that card image
 make -C tools/simulator shots               # screenshots of every screen and theme in shots/
+SIM_SHOTS_RGB565=160 make -C tools/simulator shots  # the same, drawn as on the device (RGB565, strips)
 ```
 
 The simulator builds the widgets that are switched on in `sdkconfig.defaults` and `sdkconfig`. It
@@ -268,7 +273,8 @@ components/   shared services: settings, ui (widget API), net, webclient, locati
 widgets/      one folder per widget (see above)
 main/         startup, console, uSD import (DESK.CFG), the bridge to the UI
 tools/        simulator (PC build), spotify_login.py, DESK.CFG.example
-vendor/       esp_lvgl_adapter 0.8.0 with local changes (see its README_LOCAL.md)
+vendor/       esp_lvgl_adapter 0.8.0 with local changes (see its README_LOCAL.md), and
+              lvgl: submodule, LVGL 9.6 with rendering speedups (see its README_DESK_COMPANION.md)
 docs/         REQUIREMENTS.md: goals, hardware, decisions and milestones
 ```
 

@@ -6,6 +6,8 @@
 #   make -C tools/simulator run SD=build/sd.img    start with that image as the uSD card
 #   make -C tools/simulator shots                  render every screen of every theme to shots/
 #                                                  (offscreen, mock data; needs ImageMagick)
+#   SIM_SHOTS_RGB565=160 make -C tools/simulator shots   the same drawn as on the device:
+#                                                  RGB565 in strips of 160 rows
 #
 # The image is a raw FAT volume or a whole-card dump (dd of a real card works too); a
 # relative SD path is relative to tools/simulator. Edit it with mtools while the
@@ -17,7 +19,7 @@
 
 ROOT  := $(abspath ../..)
 COMP  := $(ROOT)/components
-LVGL  := $(ROOT)/managed_components/lvgl__lvgl
+LVGL  := $(ROOT)/vendor/lvgl
 SIM   := $(abspath .)
 BUILD := $(SIM)/build
 FATFS := $(SIM)/third_party/fatfs

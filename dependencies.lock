@@ -375,36 +375,31 @@ dependencies:
       type: idf
     version: 6.1.1
   lvgl/lvgl:
-    component_hash: 7d82410747bbfb319531449749e940f440f8414f041f9eaba13f0d1dd7f58cdd
     dependencies:
     - name: espressif/freetype
-      registry_url: https://components.espressif.com
       require: private
       rules:
       - if: idf_version >=5.5 && $CONFIG{LV_USE_FREETYPE} == True
       version: ^2.14.3
     - name: espressif/libjpeg-turbo
-      registry_url: https://components.espressif.com
       require: private
       rules:
       - if: idf_version >=5.5 && $CONFIG{LV_USE_LIBJPEG_TURBO} == True
       version: ^3.1.1
     - name: espressif/libpng
-      registry_url: https://components.espressif.com
       require: private
       rules:
       - if: idf_version >=5.5 && $CONFIG{LV_USE_LIBPNG} == True
       version: ^1.6.58
     - name: espressif/lz4
-      registry_url: https://components.espressif.com
       require: private
       rules:
       - if: idf_version >=5.5 && $CONFIG{LV_USE_LZ4} == True && $CONFIG{LV_USE_LZ4_INTERNAL} == False
       version: ^1.10.0
     source:
-      registry_url: https://components.espressif.com/
-      type: service
-    version: 9.6.0~1
+      path: vendor/lvgl
+      type: local
+    version: 9.6.0
   waveshare/esp_lcd_ota7290b:
     component_hash: 596186f8d08db84dc5fd9e133d137c09f074d2239d4b245a35bcdfe978a3b165
     dependencies:
@@ -436,6 +431,6 @@ direct_dependencies:
 - idf
 - lvgl/lvgl
 - waveshare/esp_lcd_ota7290b
-manifest_hash: 3216bb25382fb3763d16eb2b0b0c9881fe3e289ddc2bb082f15fd2359bb1a251
+manifest_hash: 3b1c1ebb0e376f41aadaf0e94dc132e03cdb7533054725f51a34c37c72de3afd
 target: esp32p4
 version: 3.0.0

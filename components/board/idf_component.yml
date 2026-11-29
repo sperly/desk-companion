@@ -1,6 +1,10 @@
 dependencies:
   idf: ">=5.5.5"
-  lvgl/lvgl: "^9.6"
+  # LVGL 9.6.0 with rendering speedups for this board: a submodule of the fork
+  # (vendor/lvgl, branch desk-companion-perf).
+  lvgl/lvgl:
+    version: "^9.6"
+    override_path: "../../vendor/lvgl"
   # Vendored copy of 0.8.0 with asynchronous strip rotation (see
   # vendor/esp_lvgl_adapter/README_LOCAL.md).
   espressif/esp_lvgl_adapter:

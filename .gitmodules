@@ -1,0 +1,4 @@
+[submodule "vendor/lvgl"]
+	path = vendor/lvgl
+	url = https://github.com/sperly/lvgl.git
+	branch = desk-companion-perf

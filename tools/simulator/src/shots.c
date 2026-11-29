@@ -22,6 +22,7 @@
 #define H 480
 
 static uint8_t *s_fb;
+static bool s_rgb565;               /* SIM_SHOTS_RGB565 set: drawn like on the device */
 static uint32_t s_ms = 100000;
 static struct { bool down; int32_t x, y; } s_touch;
 
@@ -63,7 +64,19 @@ static void flush_cb(lv_display_t *d, const lv_area_t *a, uint8_t *px)
 {
     const int w = lv_area_get_width(a), h = lv_area_get_height(a);
     for (int y = 0; y < h; y++) {
-        memcpy(s_fb + ((a->y1 + y) * W + a->x1) * 4, px + y * w * 4, (size_t)w * 4);
+        uint8_t *dst = s_fb + ((a->y1 + y) * W + a->x1) * 4;
+        if (!s_rgb565) {
+            memcpy(dst, px + y * w * 4, (size_t)w * 4);
+            continue;
+        }
+        const uint16_t *src = (const uint16_t *)(px + y * lv_draw_buf_width_to_stride(w, LV_COLOR_FORMAT_RGB565));
+        for (int x = 0; x < w; x++, dst += 4) {
+            const uint16_t c = src[x];
+            dst[0] = (uint8_t)((c & 0x1F) << 3);
+            dst[1] = (uint8_t)(((c >> 5) & 0x3F) << 2);
+            dst[2] = (uint8_t)((c >> 11) << 3);
+            dst[3] = 0xFF;
+        }
     }
     lv_display_flush_ready(d);
 }
@@ -245,8 +258,19 @@ int sim_shots(const char *dir, const char *only_theme)
     s_fb = malloc((size_t)W * H * 4);
     uint8_t *buf = malloc((size_t)W * H * 4);
     lv_display_t *d = lv_display_create(W, H);
-    lv_display_set_color_format(d, LV_COLOR_FORMAT_ARGB8888);
-    lv_display_set_buffers(d, buf, NULL, (uint32_t)W * H * 4, LV_DISPLAY_RENDER_MODE_FULL);
+    /* SIM_SHOTS_RGB565=<rows>: RGB565 in strips of that many rows, as on the device, to test
+     * the 16-bit drawing code and the clipping at strip edges. Otherwise ARGB8888, whole. */
+    const char *rows = getenv("SIM_SHOTS_RGB565");
+    s_rgb565 = rows && atoi(rows) > 0;
+    if (s_rgb565) {
+        const uint32_t stride = lv_draw_buf_width_to_stride(W, LV_COLOR_FORMAT_RGB565);
+        const int n = atoi(rows) < H ? atoi(rows) : H;
+        lv_display_set_color_format(d, LV_COLOR_FORMAT_RGB565);
+        lv_display_set_buffers(d, buf, NULL, stride * (uint32_t)n, LV_DISPLAY_RENDER_MODE_PARTIAL);
+    } else {
+        lv_display_set_color_format(d, LV_COLOR_FORMAT_ARGB8888);
+        lv_display_set_buffers(d, buf, NULL, (uint32_t)W * H * 4, LV_DISPLAY_RENDER_MODE_FULL);
+    }
     lv_display_set_flush_cb(d, flush_cb);
 
     if (settings_init() != ESP_OK) {
