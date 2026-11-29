@@ -1455,13 +1455,28 @@ static bool display_manager_setup_tear_buffers(esp_lv_adapter_display_node_t *no
         uint16_t width = display_manager_rotation_swaps_axes(profile) ? profile->ver_res : profile->hor_res;
         cfg->draw_buf_pixels = (size_t)width * effective_height;
         size_t buf_bytes = partial_stride * effective_height;
-        void *buf = display_manager_alloc_draw_buffer(buf_bytes, false, false);
+#if CONFIG_ESP_LVGL_ADAPTER_PARTIAL_ROTATE_ASYNC
+        /* Local change: honour use_psram, and give LVGL a second buffer to draw into
+         * while the PPA rotates the first (lvgl_bridge_v9.c partial rotate). */
+        const bool use_psram = profile->use_psram;
+        const bool async_rotate = profile->rotation != ESP_LV_ADAPTER_ROTATE_0;
+#else
+        const bool use_psram = false;
+        const bool async_rotate = false;
+#endif
+        void *buf = display_manager_alloc_draw_buffer(buf_bytes, use_psram, false);
         if (!buf) {
             ESP_LOGE(TAG, "alloc partial draw buffer %zu bytes failed", buf_bytes);
             return false;
         }
         cfg->draw_buf_primary = buf;
         cfg->draw_buf_secondary = NULL;
+        if (async_rotate) {
+            cfg->draw_buf_secondary = display_manager_alloc_draw_buffer(buf_bytes, use_psram, false);
+            if (!cfg->draw_buf_secondary) {
+                ESP_LOGW(TAG, "no second partial draw buffer (%zu bytes): rotating synchronously", buf_bytes);
+            }
+        }
         break;
     }
     default:

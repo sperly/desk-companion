@@ -16,6 +16,16 @@ config ESP_LVGL_ADAPTER_PARTIAL_AUX_IMG_CACHE
         (v8: LV_IMG_CACHE_DEF_SIZE; v9: LV_CACHE_DEF_SIZE, LV_IMAGE_HEADER_CACHE_DEF_CNT).
         When disabled, LVGL cache is not overridden.
 
+config ESP_LVGL_ADAPTER_PARTIAL_ROTATE_ASYNC
+    bool "Rotate partial strips asynchronously (two draw buffers)"
+    default n
+    depends on SOC_PPA_SUPPORTED
+    help
+        Local change (desk-companion). In the rotated DOUBLE/TRIPLE_PARTIAL modes,
+        allocate a second LVGL draw buffer and start the PPA rotation of every strip
+        except a frame's last without waiting for it, so LVGL draws the next strip
+        while the PPA rotates this one. The draw buffers follow profile.use_psram.
+
 config ESP_LVGL_ADAPTER_ENABLE_FREETYPE
     bool "Enable FreeType font support"
     default n

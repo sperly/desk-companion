@@ -5,7 +5,7 @@
  * panel size is created, the real dashboard is built on it, and every frame LVGL renders
  * is timed between the RENDER_START and RENDER_READY events.
  *
- * The flush does what the display adapter (esp_lvgl_adapter, TRIPLE_PARTIAL with the
+ * The flush does what the display adapter (vendor/esp_lvgl_adapter, TRIPLE_PARTIAL with the
  * panel turned 90 degrees) does with each strip LVGL draws: write the strip back from the
  * cache, rotate it into a PSRAM frame buffer of the panel's native 480 x 1920 (with the
  * adapter's own CPU routine, or with the PPA), and after the last strip sync the whole
@@ -13,11 +13,12 @@
  *
  * It runs:
  *   1. Full repaints of every page and every theme with the setup board.c configures
- *      (PSRAM draw buffer of 160 rows, PPA rotation), then every theme with a made-up
+ *      (two PSRAM draw buffers of 160 rows, the PPA rotating one strip while LVGL draws
+ *      the next, as the vendored adapter does), then every theme with a made-up
  *      background image (ui.backgrounds is put back afterwards).
  *   2. The same full repaints with other draw-buffer setups: internal RAM, 20 to 480 rows,
- *      CPU or PPA rotation, and "async": two draw buffers, the PPA rotating one strip while
- *      LVGL draws the next (the adapter does not do this; it shows what it would gain).
+ *      CPU or PPA rotation, one buffer (the strip rotated before LVGL goes on) or "async"
+ *      (two buffers; a frame's last strip is still rotated before the frame is done).
  *   3. A live run: the dashboard running normally for a few seconds per page, to see
  *      how busy the LVGL task is when nothing but the clock changes.
  *   4. The background images again with the adapter's PPA fills and blends.
@@ -93,19 +94,23 @@ static const setup_t SETUPS[] = {
     { "psram 50 cpu", 50, true,  false, false },
     { "psram 50 ppa", 50, true,  true, false },
     { "psram 100 ppa", 100, true, true, false },
-    { "psram 160 ppa", 160, true, true, false },   /* what board.c sets up */
+    { "psram 160 ppa", 160, true, true, false },   /* board.c without the second buffer */
     { "psram 240 ppa", 240, true, true, false },
     { "psram 480 ppa", 480, true, true, false },     /* the whole screen in one go */
     { "psram 50 async", 50, true, true, true },
     { "psram 100 async", 100, true, true, true },
+    { "psram 80 async", 80, true, true, true },
+    { "psram 160 async", 160, true, true, true },  /* what board.c sets up with the vendored adapter */
 };
 #define SETUP_N (int)(sizeof(SETUPS) / sizeof(SETUPS[0]))
+#define SETUP_BOARD (&SETUPS[13])   /* psram 160 async: what board.c and the vendored adapter do */
+#define SETUP_SYNC  (&SETUPS[7])    /* psram 160 ppa: the same without the second buffer */
 
 static const setup_t *s_setup;
 static uint8_t *s_buf;           /* the display's draw buffer now */
 static size_t s_buf_bytes;
 static uint8_t *s_psram_buf;     /* reused: one of each kind, taken at the start (PSRAM: 480 rows) */
-static uint8_t *s_psram_buf2;    /* the second PSRAM buffer for the async setups (100 rows) */
+static uint8_t *s_psram_buf2;    /* the second PSRAM buffer for the async setups (160 rows) */
 static volatile bool s_async_busy;
 static lv_display_t *s_disp;
 static uint8_t *s_int_buf;       /* internal, before LVGL takes its share */
@@ -224,9 +229,9 @@ static void bench_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_m
     esp_cache_msync(px_map, stride * h, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
     t1 = esp_timer_get_time();
 
-    if (s_setup->async && s_ppa) {
-        /* Start the rotation and return: ppa_done() releases the buffer. The frame buffer
-         * sync waits for the last strip in on_render_ready(). */
+    if (s_setup->async && s_ppa && !lv_display_flush_is_last(disp)) {
+        /* Start the rotation and return: ppa_done() releases the buffer. As in the
+         * vendored adapter, a frame's last strip is rotated synchronously below. */
         rotate_ppa(px_map, area, stride / BENCH_BPP, disp);
         s_step.strip_sync_us += (uint64_t)(t1 - t0);
         s_frame_flush_us += (uint64_t)(esp_timer_get_time() - t0);
@@ -430,7 +435,7 @@ static size_t buf_bytes(int rows)
 static bool buffers_take(void)
 {
     s_psram_buf = heap_caps_aligned_alloc(ALIGN, buf_bytes(480), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    s_psram_buf2 = heap_caps_aligned_alloc(ALIGN, buf_bytes(100), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_psram_buf2 = heap_caps_aligned_alloc(ALIGN, buf_bytes(160), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     const uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT;
     printf("uibench: internal largest block %u KB; 50 rows need %u KB, 20 rows %u KB\n",
            (unsigned)(heap_caps_get_largest_free_block(caps) / 1024), (unsigned)(buf_bytes(50) / 1024),
@@ -638,8 +643,8 @@ static void bench_task(void *arg)
     lv_display_add_event_cb(disp, on_render_ready, LV_EVENT_RENDER_READY, NULL);
 
     /* The setup board.c uses, or the nearest that exists. */
-    if (!setup_apply(disp, &SETUPS[7])) {
-        setup_apply(disp, &SETUPS[5]);
+    if (!setup_apply(disp, SETUP_BOARD)) {
+        setup_apply(disp, SETUP_SYNC);
     }
     print_heap("after lv_init");
 
@@ -697,7 +702,7 @@ static void bench_task(void *arg)
     print_breakdown(setup_rows, setup_n);
 
     /* 3. Live, with the setup board.c uses. */
-    if (setup_apply(disp, &SETUPS[7]) || setup_apply(disp, &SETUPS[5])) {
+    if (setup_apply(disp, SETUP_BOARD) || setup_apply(disp, SETUP_SYNC)) {
         printf("\nLive, %s, %d s per page (draw + flush of what changed):", s_setup->name,
                LIVE_MS_PER_PAGE / 1000);
         run_live(disp);
@@ -705,7 +710,7 @@ static void bench_task(void *arg)
 
     /* 4. Background images with the adapter's PPA fills and blends, which copy large images
      *    with the PPA. Last: once installed, it stays. */
-    if (setup_apply(disp, &SETUPS[7])) {
+    if (setup_apply(disp, SETUP_BOARD)) {
         lvgl_port_ppa_v9_init(disp);
         s_row_count = 0;
         step_begin("Midnight");

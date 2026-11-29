@@ -1034,7 +1034,9 @@ static bool rotate_copy_strided_region(const void *src,
                                        uint16_t lv_y_end,
                                        uint16_t src_stride_px,
                                        bool swap_rgb565,
-                                       esp_lv_adapter_display_bridge_v9_t *impl);
+                                       esp_lv_adapter_display_bridge_v9_t *impl,
+                                       lv_display_t *async_disp,
+                                       bool *async_started);
 
 static void rotate_copy_region(esp_lv_adapter_display_bridge_v9_t *impl,
                                const void *from,
@@ -2443,7 +2445,8 @@ static esp_err_t display_bridge_v9_te_stage_merge_area(esp_lv_adapter_display_br
         const bool swap_rgb565 = lv_display_get_color_format(disp) == LV_COLOR_FORMAT_RGB565;
         const bool ppa_swapped = rotate_copy_strided_region(src, impl->te_stage_buf,
                                                             area->x1, area->y1, area->x2, area->y2,
-                                                            logical_width, swap_rgb565, impl);
+                                                            logical_width, swap_rgb565, impl,
+                                                            NULL, NULL);
 #if CONFIG_SOC_PPA_SUPPORTED
         if (swap_rgb565 && !ppa_swapped) {
             lv_area_t physical;
@@ -3021,6 +3024,70 @@ static void display_bridge_v9_flush_full_rotate(esp_lv_adapter_display_bridge_v9
     display_manager_flush_ready(disp);
 }
 
+#if CONFIG_ESP_LVGL_ADAPTER_PARTIAL_ROTATE_ASYNC
+/* Local change: a PPA client of our own for the asynchronous strip rotations, so
+ * its done callback only sees them. */
+static struct {
+    ppa_client_handle_t client;
+    SemaphoreHandle_t done;
+    bool failed;
+} s_async_rotate;
+
+static bool IRAM_ATTR async_rotate_done(ppa_client_handle_t client, ppa_event_data_t *event, void *user_data)
+{
+    (void)client;
+    (void)event;
+    lv_display_t *disp = (lv_display_t *)user_data;
+    /* lv_display_flush_ready(), without calling into flash from the ISR. */
+    disp->flushing = 0;
+    BaseType_t woken = pdFALSE;
+    xSemaphoreGiveFromISR(s_async_rotate.done, &woken);
+    return woken == pdTRUE;
+}
+
+/* LVGL's wait for a flush: sleep instead of spinning, so the core can run other tasks
+ * while the PPA finishes. The timeout covers flushes that complete without the
+ * semaphore (other paths call lv_display_flush_ready directly) and stale gives. */
+static void async_rotate_flush_wait(lv_display_t *disp)
+{
+    while (disp->flushing) {
+        xSemaphoreTake(s_async_rotate.done, 1);
+    }
+}
+
+static bool async_rotate_init(lv_display_t *disp)
+{
+    if (s_async_rotate.client) {
+        return true;
+    }
+    if (s_async_rotate.failed) {
+        return false;
+    }
+    s_async_rotate.done = xSemaphoreCreateBinary();
+    ppa_client_config_t cfg = {
+        .oper_type = PPA_OPERATION_SRM,
+        .max_pending_trans_num = 2, /* the slot is recycled after the done callback */
+    };
+    ppa_client_handle_t client = NULL;
+    if (!s_async_rotate.done || ppa_register_client(&cfg, &client) != ESP_OK) {
+        ESP_LOGW(TAG, "async rotation unavailable: rotating synchronously");
+        s_async_rotate.failed = true;
+        return false;
+    }
+    const ppa_event_callbacks_t cbs = { .on_trans_done = async_rotate_done };
+    if (ppa_client_register_event_callbacks(client, &cbs) != ESP_OK) {
+        ppa_unregister_client(client);
+        ESP_LOGW(TAG, "async rotation callback failed: rotating synchronously");
+        s_async_rotate.failed = true;
+        return false;
+    }
+    lv_display_set_flush_wait_cb(disp, async_rotate_flush_wait);
+    s_async_rotate.client = client;
+    ESP_LOGI(TAG, "partial strips rotate asynchronously");
+    return true;
+}
+#endif
+
 /**
  * @brief Partial refresh with rotation
  */
@@ -3043,13 +3110,30 @@ static void display_bridge_v9_flush_partial_rotate(esp_lv_adapter_display_bridge
     display_cache_msync_range(color_map, stride_bytes * rect_h, impl->cache_line_size);
     size_t src_stride_px = stride_bytes / color_bytes;
 
+    /* Local change: every strip but a frame's last is rotated asynchronously when LVGL
+     * has a second draw buffer to carry on in. LVGL waits for this flush to finish
+     * before it flushes again, so at most one rotation is in flight, and the last
+     * strip (rotated synchronously) finds all earlier strips in draw_fb. */
+    lv_display_t *async_disp = NULL;
+#if CONFIG_ESP_LVGL_ADAPTER_PARTIAL_ROTATE_ASYNC
+    if (!lv_display_flush_is_last(disp) && lv_display_is_double_buffered(disp) &&
+            async_rotate_init(disp)) {
+        async_disp = disp;
+    }
+#endif
+    bool async_started = false;
     rotate_copy_strided_region(color_map,
                                impl->draw_fb,
                                area->x1, area->y1,
                                area->x2, area->y2,
                                src_stride_px,
                                false,
-                               impl);
+                               impl,
+                               async_disp,
+                               &async_started);
+    if (async_started) {
+        return;
+    }
 
     if (lv_display_flush_is_last(disp)) {
 
@@ -3113,8 +3197,13 @@ static bool IRAM_ATTR rotate_copy_strided_region(const void *src, void *dst_fb,
                                                  uint16_t lv_x_end,   uint16_t lv_y_end,
                                                  uint16_t src_stride_px,
                                                  bool swap_rgb565,
-                                                 esp_lv_adapter_display_bridge_v9_t *impl)
+                                                 esp_lv_adapter_display_bridge_v9_t *impl,
+                                                 lv_display_t *async_disp,
+                                                 bool *async_started)
 {
+    if (async_started) {
+        *async_started = false;
+    }
     esp_lv_adapter_rotation_t rotation = bridge_rotation(impl);
     uint16_t hor_res = bridge_h_res(impl);
     uint16_t ver_res = bridge_v_res(impl);
@@ -3192,6 +3281,19 @@ static bool IRAM_ATTR rotate_copy_strided_region(const void *src, void *dst_fb,
                .byte_swap          = swap_rgb565 && color_bytes == 2,
                .mode               = PPA_TRANS_MODE_BLOCKING,
         };
+#if CONFIG_ESP_LVGL_ADAPTER_PARTIAL_ROTATE_ASYNC
+        if (async_disp && async_started && s_async_rotate.client) {
+            /* Local change: the PPA rotates this strip while LVGL draws the next one;
+             * async_rotate_done() releases the draw buffer. */
+            oper_config.mode = PPA_TRANS_MODE_NON_BLOCKING;
+            oper_config.user_data = async_disp;
+            ESP_ERROR_CHECK(ppa_do_scale_rotate_mirror(s_async_rotate.client, &oper_config));
+            *async_started = true;
+            return oper_config.byte_swap;
+        }
+#else
+        (void)async_disp;
+#endif
         ESP_ERROR_CHECK(ppa_do_scale_rotate_mirror(ppa_handle, &oper_config));
         return oper_config.byte_swap;
     }

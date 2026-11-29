@@ -268,6 +268,7 @@ components/   shared services: settings, ui (widget API), net, webclient, locati
 widgets/      one folder per widget (see above)
 main/         startup, console, uSD import (DESK.CFG), the bridge to the UI
 tools/        simulator (PC build), spotify_login.py, DESK.CFG.example
+vendor/       esp_lvgl_adapter 0.8.0 with local changes (see its README_LOCAL.md)
 docs/         REQUIREMENTS.md: goals, hardware, decisions and milestones
 ```
 
