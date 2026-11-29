@@ -1,6 +1,10 @@
 dependencies:
   idf: ">=5.5.5"
   lvgl/lvgl: "^9.6"
-  espressif/esp_lvgl_adapter: "^0.8.0"
+  # Vendored copy of 0.8.0 with asynchronous strip rotation (see
+  # vendor/esp_lvgl_adapter/README_LOCAL.md).
+  espressif/esp_lvgl_adapter:
+    version: "^0.8.0"
+    override_path: "../../vendor/esp_lvgl_adapter"
   espressif/esp_lcd_touch_gt911: "^1"
   waveshare/esp_lcd_ota7290b: "^2.0.0"
