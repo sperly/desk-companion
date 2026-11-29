@@ -190,6 +190,7 @@ typedef struct {
     ui_bg_mode_t bg_mode;
     uint32_t     bg;
     uint32_t     bg2;           /* gradient end */
+    bool         rain;          /* falling code in front of it (ui_rain.c) */
 
     /* cards */
     uint32_t card;
@@ -223,7 +224,7 @@ const ui_theme_t *ui_theme_at(int idx);         /* NULL if out of range */
 
 /** All shared styles. Widgets only reference these; a theme switch rewrites them. */
 typedef struct {
-    lv_style_t screen, card;
+    lv_style_t screen, sheet, card;     /* sheet: the screen's background without the falling code */
     lv_style_t title_big, heading, text, text_strong, text_muted, small_muted, small_strong, accent_text;
     lv_style_t clock_date, big_temp, temp_unit, temp_small;
     lv_style_t icon_ui_s, icon_ui_m, icon_ui_l, icon_muted_s, icon_wx_xl, icon_wx_m, icon_wx_s;

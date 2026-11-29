@@ -85,7 +85,7 @@ static const ui_theme_t THEMES[] = {
         .name = "Matrix",
         .description = "Green phosphor on black, monospace, sharp edges",
         .family = UI_MONO, .digits = UI_MONO, .dark = true,
-        .bg_mode = UI_BG_FLAT, .bg = 0x000000, .bg2 = 0x000000,
+        .bg_mode = UI_BG_FLAT, .bg = 0x000000, .bg2 = 0x000000, .rain = true,
         .card = 0x010D05, .card_opa = 255, .card_border = 0x0E5A22, .card_border_opa = 255, .card_border_w = 1,
         .card_radius = 0, .shadow_w = 0,
         .text = 0x3CFF6E, .muted = 0x1F9A45, .accent = 0x00FF41, .accent2 = 0x9CFF3A, .on_accent = 0x001A07,
@@ -288,12 +288,13 @@ static bool bg_prepare(int idx, const ui_theme_t *t)
     return false;
 }
 
+/* The screen's background and the sheets': the same, but the falling code only on the screen
+ * (it would run behind the text of the settings). */
 static void screen_style(int idx, const ui_theme_t *t)
 {
-    st_reset(&g_st.screen);
-    lv_style_set_bg_color(&g_st.screen, C(t->bg));
-    lv_style_set_bg_opa(&g_st.screen, LV_OPA_COVER);    /* opaque, so LVGL skips what is behind a sheet */
-    if (bg_prepare(idx, t)) {
+    lv_style_t *styles[] = { &g_st.screen, &g_st.sheet };
+    const bool image = bg_prepare(idx, t);
+    if (image) {
         lv_image_cache_drop(&s_bg_img);
         s_bg_img = (lv_image_dsc_t){
             .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = BG_W, .h = BG_H,
@@ -301,10 +302,21 @@ static void screen_style(int idx, const ui_theme_t *t)
             .data_size = (uint32_t)BG_W * BG_H * sizeof(uint16_t),
             .data = (const uint8_t *)s_bg_px,
         };
-        lv_style_set_bg_image_src(&g_st.screen, &s_bg_img);
-    } else if (t->bg_mode != UI_BG_FLAT) {
-        lv_style_set_bg_grad_color(&g_st.screen, C(t->bg2));
-        lv_style_set_bg_grad_dir(&g_st.screen, t->bg_mode == UI_BG_VERTICAL ? LV_GRAD_DIR_VER : LV_GRAD_DIR_HOR);
+    }
+    const lv_image_dsc_t *rain = ui_rain_background(t, image ? s_bg_px : NULL, BG_W, BG_H);
+    for (int i = 0; i < 2; i++) {
+        lv_style_t *st = styles[i];
+        st_reset(st);
+        lv_style_set_bg_color(st, C(t->bg));
+        lv_style_set_bg_opa(st, LV_OPA_COVER);      /* opaque, so LVGL skips what is behind a sheet */
+        if (rain && st == &g_st.screen) {
+            lv_style_set_bg_image_src(st, rain);
+        } else if (image) {
+            lv_style_set_bg_image_src(st, &s_bg_img);
+        } else if (t->bg_mode != UI_BG_FLAT) {
+            lv_style_set_bg_grad_color(st, C(t->bg2));
+            lv_style_set_bg_grad_dir(st, t->bg_mode == UI_BG_VERTICAL ? LV_GRAD_DIR_VER : LV_GRAD_DIR_HOR);
+        }
     }
 }
 
@@ -316,6 +328,7 @@ void ui_background_reload(void)
     s_bg_key[0] = '\0';            /* the file may have changed on the card */
     screen_style(s_theme, &THEMES[s_theme]);
     lv_obj_report_style_change(&g_st.screen);
+    lv_obj_report_style_change(&g_st.sheet);
 }
 
 /* ----------------------------------------------------------------- Styles --- */

@@ -176,7 +176,7 @@ static bool sheet_visible(lv_obj_t *s)
 static lv_obj_t *sheet_new(void)
 {
     lv_obj_t *s = plain_box(s_screen ? s_screen : lv_screen_active());
-    lv_obj_add_style(s, &g_st.screen, 0);
+    lv_obj_add_style(s, &g_st.sheet, 0);
     lv_obj_set_size(s, SCREEN_W, SCREEN_H);
     lv_obj_add_flag(s, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(s, LV_OBJ_FLAG_HIDDEN);

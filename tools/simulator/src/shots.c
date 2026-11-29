@@ -197,6 +197,31 @@ static void hold_corner(int32_t x, int32_t y)
     run_ms(1100);
 }
 
+/* The flip clock turning from 14:39 to 14:40: two flaps falling, landing, and at rest. */
+static void flip_demo(lv_display_t *d, const char *dir)
+{
+    ui_set_theme(0);
+    ui_set_layout("");                              /* the clock on page 1 */
+    ui_show_page(0);
+    ui_previews_run(UI_PREVIEW_DATA, NULL);         /* 14:32 */
+    struct tm tm = { 0 };
+    tm.tm_year = 2026 - 1900; tm.tm_mon = 10; tm.tm_mday = 26; tm.tm_hour = 14; tm.tm_min = 39;
+    tm.tm_wday = 4; tm.tm_yday = 329;
+    ui_publish("time", &tm);
+    run_ms(1000);
+    tm.tm_min = 40;
+    ui_publish("time", &tm);
+    run_ms(120);
+    shot(d, dir, NULL, "flip_1_fall");              /* upper leaves halfway down */
+    run_ms(100);
+    shot(d, dir, NULL, "flip_2_land");              /* lower leaves on their way */
+    run_ms(140);
+    shot(d, dir, NULL, "flip_3_land");
+    run_ms(300);
+    shot(d, dir, NULL, "flip_4_done");
+    ui_previews_run(UI_PREVIEW_DATA, NULL);         /* back to 14:32, at once */
+}
+
 /*
  * Rearranging by touch. The clock does not fit next to Spotify and News, so holding it at
  * the right edge opens page 3 for it. Then Mail is carried past full page 2 to join it.
@@ -361,6 +386,7 @@ int sim_shots(const char *dir, const char *only_theme)
     }
     if (!only_theme) {
         drag_demo(d, dir);
+        flip_demo(d, dir);
     }
     return 0;
 }

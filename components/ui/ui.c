@@ -715,6 +715,7 @@ void ui_init(int theme)
     lv_obj_add_style(s_screen, &g_st.screen, 0);
     lv_obj_add_flag(s_screen, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_screen, gesture_cb, LV_EVENT_GESTURE, NULL);
+    ui_rain_init(s_screen);
 
     for (int i = 0; i < MAX_PAGES; i++) {
         s_page[i] = build_page();

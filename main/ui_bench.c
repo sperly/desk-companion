@@ -63,6 +63,7 @@
 #define FRAMES_PER_THEME 10
 #define FRAMES_PER_SETUP 10      /* per page */
 #define LIVE_MS_PER_PAGE 4000
+#define MAX_PAGES_LIVE   8
 #define MAX_ROWS         32
 
 /* The adapter's CPU rotation (esp_lvgl_adapter, display_bridge_common.c). It is not in
@@ -577,6 +578,8 @@ static void run_live(lv_display_t *disp)
 {
     printf("\n%-14s %8s %10s %10s %8s\n", "live", "frames/s", "Kpx/frame", "max ms", "busy %");
     const int pages = ui_page_count();
+    row_t rows[MAX_PAGES_LIVE];
+    int nrows = 0;
     for (int p = 0; p < pages; p++) {
         ui_show_page(p);
         repaint_once(disp);                     /* the switch itself is not the point here */
@@ -596,7 +599,12 @@ static void run_live(lv_display_t *disp)
         printf("%-14s %8.1f %10.1f %10.1f %8.1f\n", name, s_step.frames / secs,
                s_step.frames ? s_step.px_sum / (double)s_step.frames / 1000.0 : 0.0, s_step.total_us_max / 1000.0,
                100.0 * busy / ((esp_timer_get_time() - start)));
+        if (nrows < MAX_PAGES_LIVE && s_step.frames) {
+            strlcpy(s_step.name, name, sizeof(s_step.name));
+            rows[nrows++] = step_row();
+        }
     }
+    print_breakdown(rows, nrows);
     ui_show_page(0);
 }
 
@@ -706,6 +714,18 @@ static void bench_task(void *arg)
         printf("\nLive, %s, %d s per page (draw + flush of what changed):", s_setup->name,
                LIVE_MS_PER_PAGE / 1000);
         run_live(disp);
+
+        /* The theme with falling code behind the cards, which redraws the visible
+         * background 20 times a second. */
+        for (int t = 0; t < ui_theme_count(); t++) {
+            if (ui_theme_at(t)->rain) {
+                printf("\nLive, %s theme (falling code):", ui_theme_name(t));
+                ui_set_theme(t);
+                run_live(disp);
+                ui_set_theme(original_theme);
+                break;
+            }
+        }
     }
 
     /* 4. Background images with the adapter's PPA fills and blends, which copy large images
