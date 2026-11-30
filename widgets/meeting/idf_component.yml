@@ -1,0 +1,5 @@
+dependencies:
+  espressif/cjson:
+    version: "^1.7"
+    rules:
+      - if: "$CONFIG{DESK_WIDGET_MEETING} == True"

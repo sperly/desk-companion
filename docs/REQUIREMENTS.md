@@ -29,7 +29,7 @@ dimming (see D-2).
 ### 2.1 Board - Guition JC-ESP32P4-M3-DEV (Verified / Assumed)
 
 - ESP32-P4, dual core RISC-V, **chip revision v1.3** (Verified with `esptool chip-id`), 32 MB PSRAM (Verified, boot log), 16 MB flash (Verified).
-- ESP32-C6 co-processor for Wi-Fi 6 and BLE 5 (vendor spec). Wi-Fi only; no wired network.
+- ESP32-C6 co-processor for Wi-Fi 6 and BLE 5 (vendor spec). Wi-Fi for data, BLE for the Meeting widget; no wired network.
 - SD card slot (SDIO 3.0), available for graphics and caches (Decided).
 - 5 V supply, always on (Decided).
 - Audio: ES8311 codec expected. An I2C device answers at 0x18 on the shared bus (Verified), which matches the ES8311 default address.
@@ -148,6 +148,17 @@ Built in by default (each has its `CONFIG_DESK_WIDGET_*` switch), but not on the
 - W-OPT-6 Moon phase (`moon`): the moon drawn in its phase (mirrored in the southern hemisphere), phase name, percent lit, age, and the next new and full moon. Mean synodic month, within about half a day.
 - W-OPT-7 Calculator (`calc`): four functions, percent, sign change and delete, pocket-calculator order.
 
+### 4.8 Meeting lamp (W-MEET)
+
+The device takes the place of the lamp controller of the `meeting-indicator` PC service (Teams call state). Built in by default (`CONFIG_DESK_WIDGET_MEETING`), off on the dashboard until switched on (`default_off`).
+
+- W-MEET-1: The card shows a ring of 12 LEDs in the colour of the call state (green free, red in a call, yellow soon and ringing, blue and others as in the controller firmware, blinking where the lamp blinks), the state in words, microphone and speaker mute, and a mute button that sends `BTN MicToggle` to the PC. When the service sends `NEXT <json>` (its next-meeting snapshot: subject, local start, minutes until start, calendar stale), that subject and time replace the generic sentence. A lamp that does not know `NEXT` ignores the line.
+- W-MEET-2: Transport is Bluetooth LE: a GATT server (NimBLE on the P4, controller on the C6 through ESP-Hosted HCI) with the lamp's service and RX/TX characteristics, advertised under the lamp's name (`meeting.name`, default `meeting-indicator`). Line protocol as the lamp: `SET <state>` and `HELLO 1` (answered `READY 1`) in, `BTN ...` out. Pairing is Just Works with bonding; writes need an encrypted link. `meeting.ble` switches it off.
+- W-MEET-3: Without Bluetooth in the build, or without Bluetooth in the C6 firmware, the widget shows "Bluetooth unavailable" and nothing else is affected.
+- Console: `meeting`, `meeting set <state>`, `meeting button`. The simulator shows the card with example data (no Bluetooth).
+- W-MEET-4: The C6 shares one radio between Wi-Fi and BLE, so the link can go quiet for longer than BlueZ's default 420 ms supervision timeout and drop (HCI 0x08). Once encrypted, the display asks for a 6 s timeout at a 30-50 ms interval (Linux rejects intervals outside its own 30-50 ms range).
+- Status: verified on hardware with the pre-flashed C6 (ESP-Hosted 2.12.9): Bluetooth over HCI works, the PC service pairs and gets `READY 1`. With the default timeout the link dropped within 2 min, even idle; with the 6 s timeout an idle link held for 6 min. Not yet tested for hours, or under Wi-Fi load.
+
 ---
 
 ## 5. UI and navigation
@@ -170,8 +181,8 @@ Built in by default (each has its `CONFIG_DESK_WIDGET_*` switch), but not on the
 | U-T2 | Themes are data: a const table in `components/ui/ui_theme.c`. All widgets use shared `lv_style_t`s that `ui_theme_apply()` rewrites in place, so adding a theme means adding one table row. | Implemented |
 | U-T3 | Themes: Midnight (dark blue), Daylight (light, dark flaps), Amber (monospace, departure-board style, low glare for the evening), Aurora (violet gradient, glass cards), Paper (flat, high contrast), Clockwork (steampunk: brass and leather, serif type, rounded rivet-edged cards), Matrix (green phosphor on black, monospace, sharp edges). | Implemented, awaiting design feedback |
 | U-T4 | Text uses Noto Sans / Noto Sans Mono / Noto Serif (SIL OFL) so Swedish characters render; icons use Material Icons (Apache 2.0) and Weather Icons (SIL OFL). Fonts are TrueType files embedded in flash and rendered by LVGL Tiny TTF. Licences: `components/ui/fonts/LICENSES.md`. | Implemented |
-| U-T5 | The design can be reviewed without hardware: `make -C tools/simulator shots` renders every theme, page and settings sheet to `tools/simulator/shots/*.png` with each widget's mock data (`widgets/<name>/preview.c`), using the same UI code as the firmware. | Implemented |
-| U-T6 | The full app runs on a PC: `make -C tools/simulator run` starts the real UI and the real data modules (weather, news, mail, settings) in an SDL window at the device size (1920 x 480), with mouse input as touch. It uses the internet and stores settings in `tools/simulator/sim_nvs.txt`. Spotify runs the same module as the device (login: see 4.3). Audio is printed, not played. | Implemented, first run verified (live weather, settings sheet opens on click) |
+| U-T5 | The design can be reviewed without hardware: `cmake --build build --target shots` renders every theme, page and settings sheet to `tools/simulator/shots/*.png` with each widget's mock data (`widgets/<name>/preview.c`), using the same UI code as the firmware. | Implemented |
+| U-T6 | The full app runs on a PC: `cmake --build build --target run` starts the real UI and the real data modules (weather, news, mail, settings) in an SDL window at the device size (1920 x 480), with mouse input as touch. It uses the internet and stores settings in `tools/simulator/sim_nvs.txt`. Spotify runs the same module as the device (login: see 4.3). Audio is printed, not played. | Implemented, first run verified (live weather, settings sheet opens on click) |
 
 **Layout (1920 x 480):** 20 px margins and gaps, card area 1880 x 398, a 62 px bottom strip with the Wi-Fi indicator and page dots. Page 1: clock, weather, mail. Page 2: Spotify, news. The page layout is currently a static table (`PAGE_LAYOUT` in `ui.c`) and becomes a setting for U-2.
 
@@ -211,7 +222,7 @@ Future: evening / scheduled dimming (D-2).
 
 | ID | Requirement | Status |
 |----|-------------|--------|
-| N-1 | Wi-Fi only, through the ESP32-C6 using `esp_wifi_remote` + `esp_hosted` over SDIO. | Decided |
+| N-1 | Wi-Fi through the ESP32-C6 using `esp_wifi_remote` + `esp_hosted` over SDIO; Bluetooth LE through the same link (only the Meeting widget, 4.8). | Decided |
 | N-2 | All HTTPS APIs are called directly from the device; there is no backend server. | Decided |
 | N-3 | The C6 firmware can be updated from the P4 over the ESP-Hosted OTA RPC (begin, write, end, activate), from HTTPS or the `storage` partition. | Decided |
 | N-4 | At boot, log the C6 firmware version and check it supports the OTA RPC. **Verified: the pre-flashed C6 runs ESP-Hosted 2.12.9** and links with the host library 3.1.0 (the boot log notes a major-version mismatch, but Wi-Fi bring-up works). The OTA RPC with the activate step (needs 2.6.0 or newer) is therefore available. | Verified |

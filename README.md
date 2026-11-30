@@ -15,7 +15,7 @@ changed on the touch screen, on the serial console, or from a `DESK.CFG` file on
 | Part | What |
 |------|------|
 | Board | Guition JC-ESP32P4-M3-DEV: ESP32-P4 (chip revision v1.3, 32 MB PSRAM, 16 MB flash) |
-| Wi-Fi | ESP32-C6 co-processor over ESP-Hosted (Wi-Fi only) |
+| Wi-Fi, Bluetooth | ESP32-C6 co-processor over ESP-Hosted (Wi-Fi; Bluetooth LE for the Meeting widget) |
 | Display | Waveshare 8.8" DSI touch, 480 x 1920 native, mounted sideways (1920 x 480 UI) |
 | Storage | microSD card (FAT32), used for the album-art cache and `DESK.CFG` |
 | Audio | ES8311 codec, sounds for new mail |
@@ -41,8 +41,9 @@ Each widget is a folder in `widgets/` with its own on/off switch, `CONFIG_DESK_W
 | Sun | `SUN` | Sun times, day length and golden hours |
 | Moon | `MOON` | Today's moon and the next full and new moon |
 | Calculator | `CALC` | A simple calculator on the dashboard |
+| Meeting | `MEETING` | A Teams call lamp: a ring of 12 LEDs, driven over Bluetooth by a PC (starts switched off) |
 
-Turn widgets on or off with `idf.py menuconfig` (Component config), or in `sdkconfig.defaults`
+Turn widgets on or off with `cmake --build build --target menuconfig` (Component config), or in `sdkconfig.defaults`
 (for example `CONFIG_DESK_WIDGET_SPOTIFY=n`, then delete `sdkconfig` so it takes effect). A widget
 that is off is not compiled, and its settings and console commands do not exist.
 
@@ -52,41 +53,56 @@ LVGL is a git submodule (`vendor/lvgl`): a fork of LVGL 9.6 with rendering speed
 its `README_DESK_COMPANION.md`. Clone with `git clone --recursive`, or run
 `git submodule update --init` in an existing clone.
 
-### Option 1: Docker (nothing to install but Docker)
+Everything is built with CMake from the top folder: the firmware, the PC simulator and the
+simulator's SD card image.
 
 ```sh
-docker compose run --rm build           # idf.py build
-docker compose run --rm flash           # build and flash
-docker compose run --rm monitor         # serial monitor (Ctrl+] quits)
-docker compose run --rm flash-monitor   # build, flash, monitor
-docker compose run --rm idf menuconfig  # any idf.py command without the board
-docker compose run --rm shell           # bash with the board's port (erase-flash, esptool, ...)
+cmake -B build                            # configure, once (add -G Ninja if you have it)
+cmake --build build                       # firmware and simulator
+cmake --build build --target flash        # build and flash the board
 ```
 
-The board's port is `/dev/ttyACM0` unless you set another one:
+| Target | What it does |
+|--------|--------------|
+| `firmware` | Build the firmware (part of the default target) |
+| `flash` | Build and flash |
+| `monitor` | Serial monitor (Ctrl+] quits) |
+| `flash-monitor` | Build, flash, then monitor |
+| `menuconfig` | Edit the firmware configuration (`sdkconfig`) |
+| `size` | Firmware size summary |
+| `erase-flash` | Erase the whole flash, settings included |
+| `idf-shell` | Bash with ESP-IDF and the board's port, for anything else (Docker only) |
+| `simulator`, `run`, `run-sd`, `shots` | PC simulator, see [PC simulator](#pc-simulator) |
+| `sdimage` | Empty FAT32 card image for the simulator |
 
-```sh
-ESPPORT=/dev/ttyACM1 docker compose run --rm flash
-```
+The firmware targets run `idf.py` in one of two places:
 
-If your user IDs are not 1000, export `HOST_UID=$(id -u) HOST_GID=$(id -g)` first so the build
-files belong to you.
+- **Docker** (nothing to install but Docker): the `espressif/idf:v6.1.1` container. This is the
+  default when ESP-IDF is not set up in the shell.
+- **ESP-IDF on the host**: install ESP-IDF v6.1.1 and run `. $IDF_PATH/export.sh` before
+  configuring and building. This is the default when `IDF_PATH` is set at configure time.
 
-### Option 2: ESP-IDF on the host
+Settings are CMake cache variables, for example `cmake -B build -DDESK_PORT=/dev/ttyACM1`:
 
-Install ESP-IDF v6.1.1 (the version in `compose.yaml` and `dependencies.lock`), then:
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `DESK_IDF` | `host` or `docker` | Where `idf.py` runs |
+| `DESK_PORT` | `/dev/ttyACM0` (or `$ESPPORT`) | The board's serial port |
+| `DESK_IDF_IMAGE` | `espressif/idf:v6.1.1` | Container image; keep it in step with `dependencies.lock` |
+| `DESK_FIRMWARE_DIR` | `build/firmware` | ESP-IDF build tree of the firmware |
+| `DESK_SIMULATOR` | `ON` | Build the PC simulator |
+| `DESK_SD_IMAGE`, `DESK_SD_SIZE_MB` | `build/sd.img`, `128` | Simulator card image and its size |
 
-```sh
-. $IDF_PATH/export.sh
-idf.py set-target esp32p4        # first time only
-idf.py build
-idf.py -p /dev/ttyACM0 flash monitor
-```
+The firmware has its own ESP-IDF build tree in `build/firmware`. To run another `idf.py` command,
+use `idf.py -B build/firmware <command>` on the host, or the `idf-shell` target. Do not point
+`idf.py` at `build/` itself; that is the CMake build. If `build/` comes from an older checkout,
+where it was the ESP-IDF tree, delete it once before `cmake -B build`.
 
 ### Chip revision
 
 `sdkconfig.defaults` builds for ESP32-P4 revision below 3.0 (`CONFIG_ESP32P4_SELECTS_REV_LESS_V3`).
-Check your chip with `esptool chip-id`. If it reports v3.x, remove that line before building.
+Check your chip with `esptool chip-id` (in Docker: from the `idf-shell` target). If it reports
+v3.x, remove that line before building.
 
 ### Partitions
 
@@ -118,6 +134,7 @@ Serial/JTAG port at 115200 baud; type `help` at the `desk>` prompt. Useful comma
 | `theme [name]` | List themes or switch |
 | `sd` | uSD status; `sd mount`, `sd unmount`, `sd test`, `sd import` |
 | `weather`, `news`, `mail`, `spotify` | Show a widget's state; `refresh` fetches again |
+| `meeting` | Bluetooth link and call state; `meeting set <state>` and `meeting button` try the card without a PC |
 | `factory_reset` | Erase all settings and reboot |
 
 The setting names are the same everywhere: in `list`, in `DESK.CFG`, and in `set`.
@@ -184,39 +201,63 @@ the notes in `docs/REQUIREMENTS.md`.
 Create a Google app password (<https://myaccount.google.com/apppasswords>, needs two-step
 verification) and use it as `mail.pass`. The normal account password does not work.
 
+### Meeting lamp (Bluetooth)
+
+The Meeting widget is a call-status lamp for the
+[meeting-indicator](https://github.com/sperly/meeting-assistant) PC service, which watches Teams.
+The DeskCompanion takes the place of its lamp controller and speaks the same protocol. The PC finds the
+device over Bluetooth LE and sends the state; the card shows it as a ring of 12 LEDs (green free,
+red in a call, blinking for an incoming call, and so on) with the state in words. The service also
+sends its next meeting (subject, start time and how soon) as one `NEXT` line, and the card shows
+that under the state. The mute button on the card sends the press back to the PC.
+
+1. Switch the widget on: Settings > Dashboard. It is off by default, and it is built in
+   (`CONFIG_DESK_WIDGET_MEETING`). Bluetooth needs the options at the end of `sdkconfig.defaults`;
+   delete `sdkconfig` once so they apply.
+2. On the PC, in the meeting-indicator `config.toml`, set `transport = "ble"` and `name` under
+   `[ble]` to the Bluetooth name of the device (Settings > Meeting; default `meeting-indicator`,
+   which is also the default of the service).
+3. Start the service. The first connection pairs with Just Works (no code), and the bond is kept in
+   flash; the card shows "Connected".
+
+The Bluetooth radio is the ESP32-C6, so its ESP-Hosted firmware must have Bluetooth enabled (HCI
+over the same link as Wi-Fi). Without it the card says "Bluetooth unavailable"; Wi-Fi is not
+affected. The PC simulator has no Bluetooth and shows the card with example data.
+
 ## PC simulator
 
 The simulator runs the same UI and the same widgets in an SDL window at the device size
 (1920 x 480). Touch is the mouse. It uses the internet, and it stores its settings in
 `tools/simulator/sim_nvs.txt` (ignored by git).
 
-Requirements: `gcc`, `make`, `python3`, `pkg-config`, SDL2, libcurl, libcjson, libjpeg and OpenSSL.
-Add `dosfstools` for `sdimage`, and ImageMagick for `shots`.
+Requirements: a C compiler, `cmake`, `python3`, `pkg-config`, SDL2, libcurl, libcjson, libjpeg and
+OpenSSL. Add `dosfstools` for `sdimage`, and ImageMagick for `shots`. If a library is missing, the
+configure step says so and leaves the simulator out; the firmware targets still work.
 
 ```sh
-make -C tools/simulator                     # build build/simulator
-make -C tools/simulator run                 # build and start it
-make -C tools/simulator sdimage             # create an empty FAT32 card image (build/sd.img)
-make -C tools/simulator run SD=build/sd.img # start with that card image
-make -C tools/simulator shots               # screenshots of every screen and theme in shots/
-SIM_SHOTS_RGB565=160 make -C tools/simulator shots  # the same, drawn as on the device (RGB565, strips)
+cmake --build build --target simulator      # build build/simulator
+cmake --build build --target run            # build and start it
+cmake --build build --target run-sd         # start with the card image (created if missing)
+cmake --build build --target shots          # screenshots of every screen and theme in tools/simulator/shots/
+THEME=Aurora cmake --build build --target shots          # one theme only
+SIM_SHOTS_RGB565=160 cmake --build build --target shots  # drawn as on the device (RGB565, strips)
 ```
 
-You can also create a writable FAT32 card image from the configured firmware CMake build:
+The card image is a writable FAT32 file, `build/sd.img` (128 MiB). Edit it with mtools:
 
 ```sh
-cmake --build build --target sdimage        # creates build/sd.img (128 MiB)
-mmd -i build/sd.img ::/backgrounds          # create once; requires mtools
+cmake --build build --target sdimage        # create it without starting the simulator
+mmd -i build/sd.img ::/backgrounds          # create once
 mcopy -i build/sd.img /path/to/photo.jpg ::/backgrounds/
 mdir -i build/sd.img ::/backgrounds/
-make -C tools/simulator run SD=../../build/sd.img
 ```
 
 Stop the simulator before editing the image. The `sdimage` target keeps an existing image
-and its files, including across firmware clean builds. Set the CMake cache variables
-`DESK_SD_IMAGE` and `DESK_SD_SIZE_MB` to change the path or initial size (minimum 64 MiB).
-Size changes apply only when creating a new image. Use short filenames such as `PHOTO.JPG`
-when long filename support is disabled in `sdkconfig`.
+and its files; neither `clean` nor a firmware rebuild removes it. Set `DESK_SD_IMAGE` and
+`DESK_SD_SIZE_MB` to change the path or initial size (minimum 64 MiB). A path to an existing
+image, such as a `dd` dump of a real card, is used as it is. Size changes apply only when
+creating a new image. Use short filenames such as `PHOTO.JPG` when long filename support is
+disabled in `sdkconfig`.
 
 The simulator builds the widgets that are switched on in `sdkconfig.defaults` and `sdkconfig`. It
 has stand-ins for hardware and ESP-IDF parts (display, Wi-Fi, audio, SD card, JPEG decoder). A
@@ -271,11 +312,11 @@ complete example):
    generated settings sheet. Keys start with the group name, and `nvs_key` must never change once it
    has been released.
 
-5. **Add the screenshot data** in `preview.c` with `UI_PREVIEW_REGISTER`, so `make -C tools/simulator
-   shots` shows a filled card.
+5. **Add the screenshot data** in `preview.c` with `UI_PREVIEW_REGISTER`, so the `shots` target
+   shows a filled card.
 
-6. **Build and look.** Run `idf.py build` (or `docker compose run --rm build`), then
-   `make -C tools/simulator shots`, and check the card, its settings card and its sheet. The new
+6. **Build and look.** Run `cmake --build build` (firmware and simulator), then
+   `cmake --build build --target shots`, and check the card, its settings card and its sheet. The new
    widget appears in Settings > Dashboard. If it fits next to the others, it goes on the last page.
 
 Rules that matter: keep widgets self-contained, put shared services in `components/`, do not block
@@ -288,7 +329,7 @@ reproducible.
 components/   shared services: settings, ui (widget API), net, webclient, location, audio, sdcard, board
 widgets/      one folder per widget (see above)
 main/         startup, console, uSD import (DESK.CFG), the bridge to the UI
-tools/        simulator (PC build), spotify_login.py, DESK.CFG.example
+tools/        simulator (PC build), cmake (firmware targets, SD image), spotify_login.py, DESK.CFG.example
 vendor/       esp_lvgl_adapter 0.8.0 with local changes (see its README_LOCAL.md), and
               lvgl: submodule, LVGL 9.6 with rendering speedups (see its README_DESK_COMPANION.md)
 docs/         REQUIREMENTS.md: goals, hardware, decisions and milestones

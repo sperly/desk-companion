@@ -1,0 +1,10 @@
+config DESK_WIDGET_MEETING
+    bool "Meeting indicator widget"
+    default y
+    help
+        A Teams meeting lamp: the meeting-indicator service on a PC sends the call state
+        over Bluetooth LE, and the card shows it as a ring of 12 LEDs. Needs Bluetooth on
+        the ESP32-C6 co-processor and the Bluetooth options of sdkconfig.defaults
+        (NimBLE host on the P4, ESP-Hosted HCI). Without them the widget still builds, and
+        its card says that Bluetooth is unavailable. Off on the dashboard until switched
+        on in Settings.

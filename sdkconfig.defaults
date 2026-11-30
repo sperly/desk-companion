@@ -71,3 +71,17 @@ CONFIG_LV_DRAW_THREAD_STACK_SIZE=16384
 # which do not fit 8.3. Buffers on the heap keep task stacks small.
 CONFIG_FATFS_LFN_HEAP=y
 CONFIG_FATFS_MAX_LFN=255
+
+# Bluetooth for the meeting widget (widgets/meeting): the NimBLE host runs here, the controller
+# on the C6 (HCI over the same ESP-Hosted link as Wi-Fi), so the C6 firmware needs Bluetooth.
+# Delete sdkconfig after changing these. Without them the widget builds and says "unavailable".
+CONFIG_ESP_HOSTED_HOST_FEAT_BT=y
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_CONTROLLER_DISABLED=y
+CONFIG_BT_NIMBLE_TRANSPORT_UART=n
+CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=n
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=n
+CONFIG_BT_NIMBLE_NVS_PERSIST=y
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1

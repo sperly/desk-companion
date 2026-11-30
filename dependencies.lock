@@ -431,6 +431,6 @@ direct_dependencies:
 - idf
 - lvgl/lvgl
 - waveshare/esp_lcd_ota7290b
-manifest_hash: 3b1c1ebb0e376f41aadaf0e94dc132e03cdb7533054725f51a34c37c72de3afd
+manifest_hash: f08a3849e0bdc714d8e7652cae3e78cf7a05cf70d36a3778575c17aae97d460b
 target: esp32p4
 version: 3.0.0

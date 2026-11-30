@@ -200,7 +200,7 @@ def main() -> None:
 
     if args.sim:
         write_sim_nvs(client_id, refresh)
-        print("Now run: make -C tools/simulator run")
+        print("Now run: cmake --build build --target run")
         return
     if args.sd:
         write_desk_cfg(args.sd, client_id, refresh)

@@ -10,7 +10,7 @@ dropping its folder (or a git clone of its repo) in here.
 widgets/
   enabled.py          which widgets are on, for the PC simulator build
   clock/  analog/  weather/  mail/  spotify/  news/  worldclock/
-  calendar/  stopwatch/  sun/  moon/  calc/
+  calendar/  stopwatch/  sun/  moon/  calc/  meeting/
 ```
 
 Shared services a widget may use live in `components/`: `settings`, `ui` (the widget API),
@@ -24,8 +24,8 @@ Each folder is its own ESP-IDF component (the root `CMakeLists.txt` lists `widge
 
 Every widget has a switch, `CONFIG_DESK_WIDGET_<FOLDER>`, from its own `Kconfig`. To change one:
 
-- run `idf.py menuconfig` (or `docker compose run --rm idf menuconfig`) and find the
-  widget under Component config, or
+- run `cmake --build build --target menuconfig` and find the widget under Component
+  config, or
 - add the line to `sdkconfig.defaults` and delete `sdkconfig` so it's applied, for example
   `CONFIG_DESK_WIDGET_SPOTIFY=n`.
 
@@ -53,7 +53,7 @@ Taking `mail/` as the example:
 | `preview.c`       | mock data for the screenshots; built by the simulator only               |
 | `DEVICE_ONLY`     | optional, empty: leave the widget out of the simulator build             |
 
-File names are free; only `preview.c` is special (the firmware build doesn't list it).
+File names are free; only `preview.c` is special (the firmware build doesn't list it). A `device/` subfolder is the other: the simulator skips it, see the end of "Screenshots".
 
 ### Kconfig
 
@@ -125,7 +125,7 @@ UI_WIDGET_REGISTER(s_widget)
 
 The core calls `start` once the network is set up, and `console` when the serial
 console starts. Orders in use: clock 10, analog 12, weather 20, mail 30, spotify 40,
-news 50, worldclock 60, calendar 70, stopwatch 80, sun 90, moon 95, calc 100.
+news 50, worldclock 60, calendar 70, stopwatch 80, sun 90, moon 95, calc 100, meeting 25.
 
 A widget with `default_off` is left out of the default layout: it appears on the
 dashboard once switched on in Settings > Dashboard. Use it for widgets that not everyone
@@ -240,17 +240,24 @@ UI_PREVIEW_REGISTER("mail", preview)
 ```
 
 The shots keep settings in memory only, so mock values never reach a real NVS file.
-Render them with `make -C tools/simulator shots` and look at `tools/simulator/shots/`.
+Render them with `cmake --build build --target shots` and look at `tools/simulator/shots/`.
 
 If the widget needs hardware or ESP-IDF parts the simulator has no stand-in for, put an
 empty file named `DEVICE_ONLY` in the folder; the simulator then leaves it out.
+
+To keep the widget in the simulator and still have device-only code, split it. The simulator
+compiles only the `*.c` files directly in the widget folder, so put the device code in a
+`device/` subfolder (the firmware's `CMakeLists.txt` lists it) and add a stand-in file next to
+the others, for example `*_sim.c`, which the firmware doesn't list. `meeting/` does this: the
+card and the protocol are shared, `device/meeting_ble.c` is the NimBLE server, and
+`meeting_ble_sim.c` reports "Not in the simulator".
 
 ## Adding a widget
 
 1. Create `widgets/<name>/` (or clone the widget's repo there) with a `Kconfig`, a
    `CMakeLists.txt` and the sources, as above.
 2. Build. The new switch takes its default (on) the first time the build sees it.
-3. Run `make -C tools/simulator shots` and check the card on the pages, its settings card
+3. Run `cmake --build build --target shots` and check the card on the pages, its settings card
    and its sheet.
 
 The widget then shows up in Settings > Dashboard. If it fits next to the others it goes
