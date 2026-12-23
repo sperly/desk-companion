@@ -88,11 +88,17 @@ menu "DeskCompanion Board"
 
         config DESK_TOUCH_RST_GPIO
             int "Touch reset GPIO (-1 if not connected)"
-            default 22
+            default -1
+            help
+                The Waveshare panel's DSI ribbon carries only I2C for touch: no reset or
+                interrupt line, so the touch controller is polled.
 
         config DESK_TOUCH_INT_GPIO
             int "Touch interrupt GPIO (-1 if not connected)"
-            default 21
+            default -1
+            help
+                With a pin, LVGL reads touch only after an interrupt on it; with -1 it
+                polls. The Waveshare panel has no interrupt line on its ribbon.
     endmenu
 
 endmenu

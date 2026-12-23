@@ -11,7 +11,6 @@ idf_component_register(
         espressif__esp_lvgl_adapter
         espressif__esp_lcd_touch
         espressif__esp_lcd_touch_gt911
-        waveshare__esp_lcd_ota7290b
 )
 
 

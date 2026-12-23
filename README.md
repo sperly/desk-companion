@@ -20,8 +20,9 @@ changed on the touch screen, on the serial console, or from a `DESK.CFG` file on
 | Storage | microSD card (FAT32), used for the album-art cache and `DESK.CFG` |
 | Audio | ES8311 codec, sounds for new mail |
 
-The display is not connected yet, so the firmware runs headless (the serial console and the data
-modules work without it). The UI is checked in the PC simulator.
+The panel needs its own 5 V lead (at least 0.43 A) besides the DSI ribbon. Without a display the
+firmware runs headless (the serial console and the data modules work without it), and the UI can
+also be checked in the PC simulator.
 
 ## Widgets
 
@@ -337,7 +338,7 @@ docs/         REQUIREMENTS.md: goals, hardware, decisions and milestones
 
 ## Status
 
-The firmware boots headless, connects to Wi-Fi through the C6, and runs the data widgets. The
+The firmware drives the display, connects to Wi-Fi through the C6, and runs the data widgets. The
 Spotify widget reads now playing and the queue, and sends playback commands. The album art is
 cached on a microSD card (not yet tested with a real card). The dashboard UI has been checked in
-the simulator; it has not yet been checked on the panel. `docs/REQUIREMENTS.md` lists the open items.
+the simulator and runs on the panel with touch. `docs/REQUIREMENTS.md` lists the open items.

@@ -11,4 +11,3 @@ dependencies:
     version: "^0.8.0"
     override_path: "../../vendor/esp_lvgl_adapter"
   espressif/esp_lcd_touch_gt911: "^1"
-  waveshare/esp_lcd_ota7290b: "^2.0.0"

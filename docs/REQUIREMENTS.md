@@ -39,14 +39,15 @@ dimming (see D-2).
 - 8.8" IPS, native **480 x 1920 portrait**, 2-lane MIPI-DSI, 10-point capacitive touch (vendor).
 - Display IC **OTA7290B**, touch IC **GT9271** (GT911 protocol) (vendor wiki).
 - Mounted **sideways**: the UI is a **1920 x 480 landscape** surface, rotated in software (default 90 degrees, 270 selectable) (Decided).
-- Display attached: **not yet** (the owner has not connected it). Firmware must cope with that (see G-6, R-HDL).
+- Display attached: **yes**, with its separate 5 V lead (Waveshare: at least 0.43 A). The firmware still copes without it (see G-6, R-HDL).
+- Bring-up: the panel must **not** get a DCS software reset: after one it stayed dark with the backlight on and no longer answered the ID read (Verified). `board.c` follows Waveshare's sequence without it: 0x45 register 0x95 = 0x11, 0x17, wait 1 s, then MADCTL 0x00, SLPOUT, 120 ms, DISPON, then the DPI stream.
 
 ### 2.3 Pin map
 
 | Function | Pins | Source |
 |----------|------|--------|
 | I2C (touch, codec, backlight) | SDA GPIO7, SCL GPIO8 | Decided / Verified (scan finds 0x18) |
-| Touch | INT GPIO21, RST GPIO22 (RST may be shared with panel reset) | Decided |
+| Touch | I2C only (GT9271 at 0x5D). The Waveshare ribbon has no touch INT or RST line, so it is polled; GPIO21/22 are for Guition's own panels | Verified |
 | Backlight | PWM GPIO23; alternative Waveshare I2C controller 0x45, register 0x96 | Decided / Assumed |
 | Display | DSI data 0/1 and clock lanes | Decided |
 | Audio (ES8311) | I2S MCLK 13, SCLK 12, LRCK 10, DOUT 9, DIN 48, power-amp enable 11 | Assumed (Espressif EV-board BSP used by Guition demos) |
@@ -63,7 +64,7 @@ All "Assumed" pins must be checked against the Guition schematic (the PDF in the
 |----|-------------|--------|
 | S-1 | Language C (C/C++ capable), framework ESP-IDF **v6.1.1** (`/home/erli/.espressif/v6.1.1/esp-idf`, Python env `idf6.1_py3.14_env`). | Decided |
 | S-2 | UI with LVGL 9.6 through `espressif/esp_lvgl_adapter` 0.8.0, partial rendering with triple buffering and software rotation. | Decided |
-| S-3 | Panel driver `waveshare/esp_lcd_ota7290b` 2.0.0, touch via `esp_lcd_touch_gt911`. | Decided |
+| S-3 | Panel brought up in `components/board/board.c` with the commands and timings of `waveshare/esp_lcd_ota7290b` 2.0.0 (that driver itself sends a software reset, see 2.2); touch via `esp_lcd_touch_gt911`. | Verified |
 | S-4 | Build for ESP32-P4 revisions **below v3.0** (`CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y`); the chip is v1.3. | Verified |
 | S-5 | Flash layout (16 MB): NVS 64 KB, otadata, phy_init, two OTA app slots of 4 MB, ~8 MB `storage` (LittleFS) for assets, caches and C6 firmware images. | Decided |
 | S-6 | PSRAM at 200 MHz, XIP from PSRAM, CPU 360 MHz. | Verified |
@@ -186,7 +187,7 @@ The device takes the place of the lamp controller of the `meeting-indicator` PC 
 
 **Layout (1920 x 480):** 20 px margins and gaps, card area 1880 x 398, a 62 px bottom strip with the Wi-Fi indicator and page dots. Page 1: clock, weather, mail. Page 2: Spotify, news. The page layout is currently a static table (`PAGE_LAYOUT` in `ui.c`) and becomes a setting for U-2.
 
-**Not yet verified on hardware:** display output and colours, touch, swipe gestures, rendering speed with the flex layouts and TrueType fonts, LVGL task stack headroom (raised to 20 KB, draw thread 16 KB), font cache size (96 entries, all themes together need about 60).
+**Verified on hardware:** display output, landscape rotation (90 degrees), touch (polled over I2C, points rotated in `board.c`). **Not yet verified:** colours, swipe gestures, rendering speed with the flex layouts and TrueType fonts, LVGL task stack headroom (raised to 20 KB, draw thread 16 KB), font cache size (96 entries, all themes together need about 60).
 
 ## 6. Settings
 
@@ -265,7 +266,7 @@ Future: evening / scheduled dimming (D-2).
 
 | # | Content | State |
 |---|---------|-------|
-| M1 | Project scaffold, board bring-up: display, touch, backlight, LVGL, test screen | Built and flashed. Display not connected yet, so panel and touch untested. |
+| M1 | Project scaffold, board bring-up: display, touch, backlight, LVGL, test screen | Built and flashed. Panel shows the UI; touch works (GT9271 at 0x5D, polled). |
 | M2 | Headless core: non-fatal display, settings (NVS), serial console, Wi-Fi via C6, C6 firmware version check, SNTP, ES8311 audio + notification sound | Built and flashed. Verified on hardware: headless boot, C6 link, ES8311 init, console. Wi-Fi connects through the C6 and the clock syncs over SNTP (verified on the guest network). Still to verify: audible output. Shared HTTPS client (`webclient`, Mozilla CA bundle) and `net_wait_ready()` (Wi-Fi and clock) are in place for all data modules. |
 | M3 | Flip clock, page/widget framework, settings screens (the PC simulator, `tools/simulator`, runs the real UI) | Theme engine, widget cards, page framework and PC preview built; firmware builds. Needs the display to verify. Settings screens, flip animation and page configuration remain. |
 | M4 | Weather, News widgets | Backends done and verified on hardware (data, settings, refetch on change, error handling). Widget UI follows M3. |
@@ -277,7 +278,7 @@ Future: evening / scheduled dimming (D-2).
 
 ## 12. Open items
 
-1. Connect the display and verify panel ID read, touch address (0x5D or 0x14), backlight path (PWM vs I2C 0x45) and rotation direction.
+1. ~~Connect the display~~ Done: picture, rotation 90, touch at 0x5D, backlight controller at 0x45 found. Touch works. Remaining: try swipes, check colours, and whether the backlight follows I2C 0x45 or the PWM pin.
 2. Verify the audio pin map and ES8311 against the Guition schematic; confirm a speaker is attached.
 3. ~~Check the C6 firmware version~~ Done: 2.12.9, OTA RPC supported. Remaining: try an actual C6 OTA.
 4. ~~Gmail scopes~~ Decided: IMAP with app password. Open: "unread" currently counts every unread message in the Inbox, including the Promotions/Social tabs; decide whether to restrict to the Primary tab.

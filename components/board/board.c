@@ -5,9 +5,14 @@
  * The panel is mounted sideways, so the LVGL adapter rotates it to a
  * 1920x480 landscape UI.
  *
- * Init order matters: the touch reset line may be shared with the panel
- * reset on the FFC, so the touch controller is reset *before* the display is
- * initialised.
+ * Init order: the panel's controller at I2C 0x45 powers the panel up first (as in
+ * Waveshare's driver), then the touch controller is reset, then the panel gets its
+ * DCS commands over DSI and the video stream starts.
+ *
+ * The panel is brought up here rather than with Waveshare's esp_lcd_ota7290b driver:
+ * that driver sends a software reset when there is no reset pin, which leaves the
+ * panel dark with the backlight on (it no longer answered the ID read that follows),
+ * and it opens I2C itself on fixed pins. The commands and timings are the driver's.
  */
 
 #include "board.h"
@@ -24,15 +29,23 @@
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_mipi_dsi.h"
-#include "esp_lcd_ota7290b.h"
+#include "esp_lcd_panel_commands.h"
 #include "esp_lcd_touch_gt911.h"
 #include "esp_heap_caps.h"
 #include "esp_lv_adapter.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 static const char *TAG = "board";
 
 #define DSI_PHY_LDO_CHAN       3    /* LDO_VO3 feeds VDD_MIPI_DPHY */
 #define DSI_PHY_LDO_MV         2500
+#define DSI_LANES              2
+#define DSI_LANE_MBPS          1300
+#define DPI_CLOCK_MHZ          75   /* 60 Hz with the porches below */
+
+/* Registers of the panel's controller at CONFIG_DESK_BACKLIGHT_I2C_ADDR (Waveshare). */
+#define PANEL_REG_POWER        0x95 /* written 0x11 then 0x17 to power the panel up */
 
 #define BL_PWM_TIMER           LEDC_TIMER_0
 #define BL_PWM_CHANNEL         LEDC_CHANNEL_0
@@ -165,7 +178,57 @@ uint8_t board_backlight_get(void)
     return s_brightness;
 }
 
+/* Power the panel up through its controller, as Waveshare's driver does, and give it
+ * the second the driver waits before talking DSI. The backlight stays off. */
+static void panel_power_up(void)
+{
+    if (!s_bl_i2c_present) {
+        ESP_LOGW(TAG, "Panel: no controller at 0x%02x, skipping its power-up", CONFIG_DESK_BACKLIGHT_I2C_ADDR);
+        return;
+    }
+    static const uint8_t seq[][2] = {
+        { PANEL_REG_POWER, 0x11 },
+        { PANEL_REG_POWER, 0x17 },
+        { CONFIG_DESK_BACKLIGHT_I2C_REG, 0x00 },
+    };
+    for (size_t i = 0; i < sizeof(seq) / sizeof(seq[0]); i++) {
+        const esp_err_t e = i2c_master_transmit(s_bl_i2c_dev, seq[i], 2, 50);
+        if (e != ESP_OK) {
+            ESP_LOGW(TAG, "Panel power-up: write 0x%02x failed: %s", seq[i][0], esp_err_to_name(e));
+        }
+    }
+    vTaskDelay(pdMS_TO_TICKS(1100));
+}
+
 /* -------------------------------------------------------------- Touch --- */
+
+/* The touch controller reports the panel's native portrait coordinates, while LVGL draws
+ * the rotated landscape screen (the adapter rotates only the pixels), so turn each point
+ * the same way as the picture. */
+static void touch_rotate(esp_lcd_touch_handle_t tp, uint16_t *x, uint16_t *y, uint16_t *strength,
+                         uint8_t *point_num, uint8_t max_point_num)
+{
+    for (int i = 0; i < *point_num && i < max_point_num; i++) {
+        const uint16_t nx = LV_MIN(x[i], BOARD_PANEL_NATIVE_W - 1);
+        const uint16_t ny = LV_MIN(y[i], BOARD_PANEL_NATIVE_H - 1);
+        switch (CONFIG_DESK_DISPLAY_ROTATION_DEG) {
+        case 90:            /* checked on the panel */
+            x[i] = ny;
+            y[i] = BOARD_PANEL_NATIVE_W - 1 - nx;
+            break;
+        case 270:
+            x[i] = BOARD_PANEL_NATIVE_H - 1 - ny;
+            y[i] = nx;
+            break;
+        case 180:
+            x[i] = BOARD_PANEL_NATIVE_W - 1 - nx;
+            y[i] = BOARD_PANEL_NATIVE_H - 1 - ny;
+            break;
+        default:
+            break;
+        }
+    }
+}
 
 static esp_err_t touch_init(esp_lcd_touch_handle_t *out)
 {
@@ -197,6 +260,7 @@ static esp_err_t touch_init(esp_lcd_touch_handle_t *out)
         .int_gpio_num = CONFIG_DESK_TOUCH_INT_GPIO,
         .levels = { .reset = 0, .interrupt = 0 },
         .flags = { .swap_xy = 0, .mirror_x = 0, .mirror_y = 0 },
+        .process_coordinates = touch_rotate,
         .driver_data = &gt_cfg,
     };
     return esp_lcd_touch_new_i2c_gt911(io, &cfg, out);
@@ -215,39 +279,75 @@ static esp_err_t display_init(esp_lv_adapter_rotation_t rotation, esp_lcd_panel_
     };
     ESP_RETURN_ON_ERROR(esp_ldo_acquire_channel(&ldo_cfg, &phy_ldo), TAG, "DSI PHY LDO failed");
 
+#if CONFIG_DESK_LCD_RST_GPIO >= 0
+    /* Hardware reset, if wired. Never a DCS software reset: it leaves this panel dark. */
+    const gpio_config_t rst_cfg = {
+        .mode = GPIO_MODE_OUTPUT,
+        .pin_bit_mask = 1ULL << CONFIG_DESK_LCD_RST_GPIO,
+    };
+    ESP_RETURN_ON_ERROR(gpio_config(&rst_cfg), TAG, "LCD reset GPIO failed");
+    gpio_set_level(CONFIG_DESK_LCD_RST_GPIO, 0);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    gpio_set_level(CONFIG_DESK_LCD_RST_GPIO, 1);
+    vTaskDelay(pdMS_TO_TICKS(120));
+#endif
+
     esp_lcd_dsi_bus_handle_t dsi_bus = NULL;
-    const esp_lcd_dsi_bus_config_t bus_cfg = OTA7290B_PANEL_BUS_DSI_2CH_CONFIG();
+    const esp_lcd_dsi_bus_config_t bus_cfg = {
+        .bus_id = 0,
+        .num_data_lanes = DSI_LANES,
+        .lane_bit_rate_mbps = DSI_LANE_MBPS,
+    };
     ESP_RETURN_ON_ERROR(esp_lcd_new_dsi_bus(&bus_cfg, &dsi_bus), TAG, "DSI bus failed");
 
     esp_lcd_panel_io_handle_t io = NULL;
-    const esp_lcd_dbi_io_config_t dbi_cfg = OTA7290B_PANEL_IO_DBI_CONFIG();
+    const esp_lcd_dbi_io_config_t dbi_cfg = {
+        .virtual_channel = 0,
+        .lcd_cmd_bits = 8,
+        .lcd_param_bits = 8,
+    };
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_dbi(dsi_bus, &dbi_cfg, &io), TAG, "DBI IO failed");
 
     /* Frame buffer count depends on the tearing mode and rotation. */
     const uint8_t num_fbs = esp_lv_adapter_get_required_frame_buffer_count(
                                 ESP_LV_ADAPTER_TEAR_AVOID_MODE_DEFAULT_MIPI_DSI, rotation);
 
-    esp_lcd_dpi_panel_config_t dpi_cfg = OTA7290B_480_1920_PANEL_60HZ_DPI_CONFIG(LCD_COLOR_PIXEL_FORMAT_RGB565);
-    dpi_cfg.num_fbs = num_fbs;
-
-    ota7290b_vendor_config_t vendor_cfg = {
-        .mipi_config = {
-            .dsi_bus = dsi_bus,
-            .dpi_config = &dpi_cfg,
+    const esp_lcd_dpi_panel_config_t dpi_cfg = {
+        .dpi_clk_src = MIPI_DSI_DPI_CLK_SRC_DEFAULT,
+        .dpi_clock_freq_mhz = DPI_CLOCK_MHZ,
+        .virtual_channel = 0,
+        .in_color_format = LCD_COLOR_FMT_RGB565,
+        .num_fbs = num_fbs,
+        .video_timing = {
+            .h_size = BOARD_PANEL_NATIVE_W,
+            .v_size = BOARD_PANEL_NATIVE_H,
+            .hsync_back_porch = 50,
+            .hsync_pulse_width = 50,
+            .hsync_front_porch = 50,
+            .vsync_back_porch = 20,
+            .vsync_pulse_width = 20,
+            .vsync_front_porch = 20,
         },
     };
-    const esp_lcd_panel_dev_config_t panel_cfg = {
-        .reset_gpio_num = CONFIG_DESK_LCD_RST_GPIO,
-        .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB,
-        .bits_per_pixel = 16,
-        .vendor_config = &vendor_cfg,
-    };
-
     esp_lcd_panel_handle_t panel = NULL;
-    ESP_RETURN_ON_ERROR(esp_lcd_new_panel_ota7290b(io, &panel_cfg, &panel), TAG, "OTA7290B panel failed");
-    ESP_RETURN_ON_ERROR(esp_lcd_panel_reset(panel), TAG, "panel reset failed");
-    ESP_RETURN_ON_ERROR(esp_lcd_panel_init(panel), TAG, "panel init failed");
-    ESP_RETURN_ON_ERROR(esp_lcd_panel_disp_on_off(panel, true), TAG, "panel on failed");
+    ESP_RETURN_ON_ERROR(esp_lcd_new_panel_dpi(dsi_bus, &dpi_cfg, &panel), TAG, "DPI panel failed");
+    ESP_RETURN_ON_ERROR(esp_lcd_dpi_panel_enable_dma2d(panel), TAG, "DPI DMA2D failed");
+
+    /* The panel's start-up commands (Waveshare's), then the video stream. */
+    static const struct {
+        uint8_t cmd, param;
+        uint16_t delay_ms;
+    } init_cmds[] = {
+        { LCD_CMD_MADCTL, 0x00, 0 },    /* RGB order, no mirroring */
+        { LCD_CMD_SLPOUT, 0x00, 120 },
+        { LCD_CMD_DISPON, 0x00, 20 },
+    };
+    for (size_t i = 0; i < sizeof(init_cmds) / sizeof(init_cmds[0]); i++) {
+        ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, init_cmds[i].cmd, &init_cmds[i].param, 1), TAG,
+                            "panel command 0x%02x failed", init_cmds[i].cmd);
+        vTaskDelay(pdMS_TO_TICKS(init_cmds[i].delay_ms));
+    }
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_init(panel), TAG, "DPI start failed");
 
     ESP_LOGI(TAG, "Display: %dx%d native, %d frame buffers, rotation %d", BOARD_PANEL_NATIVE_W,
              BOARD_PANEL_NATIVE_H, num_fbs, CONFIG_DESK_DISPLAY_ROTATION_DEG);
@@ -270,8 +370,9 @@ static esp_err_t display_stack_init(void)
 
     ESP_RETURN_ON_ERROR(backlight_init(), TAG, "backlight");
     board_backlight_set(0);
+    panel_power_up();
 
-    /* Touch first: its reset line may be shared with the panel. */
+    /* Touch before the panel's DSI start: its reset line may be shared with the panel. */
     esp_lcd_touch_handle_t touch = NULL;
     esp_err_t touch_err = touch_init(&touch);
     if (touch_err != ESP_OK) {

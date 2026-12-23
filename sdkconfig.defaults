@@ -26,6 +26,11 @@ CONFIG_CACHE_L2_CACHE_LINE_128B=y
 # Logging
 CONFIG_LOG_DEFAULT_LEVEL_INFO=y
 
+# The main task builds the whole UI at boot (TrueType fonts, flex layout, the Matrix
+# rain's glyphs): it needs the LVGL task's 20 KB, not the 3.5 KB default. Its stack is
+# freed when app_main returns.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=20480
+
 # LVGL
 CONFIG_LV_COLOR_DEPTH_16=y
 CONFIG_LV_OS_FREERTOS=y
