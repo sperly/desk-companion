@@ -461,6 +461,20 @@ void *esp_lv_adapter_dummy_draw_get_free_buf(lv_display_t *disp);
  */
 esp_err_t esp_lv_adapter_dummy_draw_flush_buf(lv_display_t *disp, void *frame_buffer);
 
+/**
+ * @brief Local change: the frame buffer last handed to the panel
+ *
+ * What is on screen, or will be once a pending buffer switch happens: the newest complete
+ * frame. With a buffer-switch tear avoidance mode, read it right after enabling dummy draw
+ * (that waits for LVGL's flush) and before submitting a buffer, since the pipeline reuses it.
+ *
+ * @param[in] disp Pointer to LVGL display object
+ *
+ * @return The frame buffer, or NULL if unknown (adapter not initialized, no frame shown yet,
+ *         or a bridge that does not track it)
+ */
+void *esp_lv_adapter_get_shown_buf(lv_display_t *disp);
+
 #if CONFIG_ESP_LVGL_ADAPTER_ENABLE_FPS_STATS
 /*****************************************************************************
  *                      FPS Statistics Functions                             *

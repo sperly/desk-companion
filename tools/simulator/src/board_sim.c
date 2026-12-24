@@ -68,3 +68,10 @@ uint8_t board_backlight_get(void)
 {
     return s_brightness;
 }
+
+/* No frame buffers of a panel to slide in: the page changes at once. */
+bool board_slide(const void *px, int32_t stride, int dir, int32_t keep_h, uint32_t ms)
+{
+    (void)px; (void)stride; (void)dir; (void)keep_h; (void)ms;
+    return false;
+}

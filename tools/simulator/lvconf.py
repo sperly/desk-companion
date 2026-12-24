@@ -20,6 +20,7 @@ overrides = {
     'LV_TINY_TTF_FILE_SUPPORT': '0',
     'LV_USE_FLOAT': '1',
     'LV_DRAW_SW_DRAW_UNIT_CNT': '1',
+    'LV_USE_SNAPSHOT': '1',           # page slides (ui.c)
 }
 if sdl:
     overrides['LV_USE_SDL'] = '1'

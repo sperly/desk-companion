@@ -168,7 +168,7 @@ The device takes the place of the lamp controller of the `meeting-indicator` PC 
 |----|-------------|--------|
 | U-1 | Landscape 1920 x 480 layout, widgets as horizontal cards. | Decided |
 | U-2 | **Configurable number of pages** with **configurable widget order** (which widget on which page, and order). | Decided |
-| U-3 | Page indicator dots. Pages switch by swiping left/right (implemented, **untested on the real touch panel**). Tap on dots and auto-rotate are not decided. | Open |
+| U-3 | Page indicator dots. Pages switch by swiping left/right, with the next page sliding in (320 ms; the status strip stays put). Swipes that start on a settings sheet do not change the page. Tap on dots and auto-rotate are not decided. | Swipe and slide verified on the panel: 27-29 fps, the slide starts about 120 ms after the swipe. The slide is put together straight in the panel's frame buffers (`components/board/board_slide.c`); through LVGL it ran at 7-9 fps. Open: dots, auto-rotate. |
 | U-4 | Fully touch-driven settings with on-screen keyboard. | Partly implemented: settings sheet (gear button) with theme, brightness and weather place; place picker with on-screen keyboard (å ä ö); generated forms for the widgets' settings (mail and others). Wi-Fi: scan, pick a network, type its password (hidden networks still need the console). Time: last NTP sync, timezone picked as a city, NTP server. The text pages share one keyboard (`ui_keyboard.c`). Verified on the panel: scan, connect with a typed password, NTP sync after connecting. |
 | U-5 | A single backlight level, set in settings. | Decided |
 
@@ -187,7 +187,7 @@ The device takes the place of the lamp controller of the `meeting-indicator` PC 
 
 **Layout (1920 x 480):** 20 px margins and gaps, card area 1880 x 398, a 62 px bottom strip with the Wi-Fi indicator and page dots. Page 1: clock, weather, mail. Page 2: Spotify, news. The page layout is currently a static table (`PAGE_LAYOUT` in `ui.c`) and becomes a setting for U-2.
 
-**Verified on hardware:** display output, landscape rotation (90 degrees), touch (polled over I2C, points rotated in `board.c`). **Not yet verified:** colours, swipe gestures, rendering speed with the flex layouts and TrueType fonts, LVGL task stack headroom (raised to 20 KB, draw thread 16 KB), font cache size (96 entries, all themes together need about 60).
+**Verified on hardware:** display output, landscape rotation (90 degrees), touch (polled over I2C, points rotated in `board.c`). **Not yet verified:** colours, rendering speed with the flex layouts and TrueType fonts, LVGL task stack headroom (raised to 20 KB, draw thread 16 KB), font cache size (96 entries, all themes together need about 60).
 
 ## 6. Settings
 
@@ -278,7 +278,7 @@ Future: evening / scheduled dimming (D-2).
 
 ## 12. Open items
 
-1. ~~Connect the display~~ Done: picture, rotation 90, touch at 0x5D, backlight controller at 0x45 found. Touch works. Remaining: try swipes, check colours, and whether the backlight follows I2C 0x45 or the PWM pin.
+1. ~~Connect the display~~ Done: picture, rotation 90, touch at 0x5D, backlight controller at 0x45 found. Touch works. Swipes work (U-3). Remaining: check colours, and whether the backlight follows I2C 0x45 or the PWM pin.
 2. Verify the audio pin map and ES8311 against the Guition schematic; confirm a speaker is attached.
 3. ~~Check the C6 firmware version~~ Done: 2.12.9, OTA RPC supported. Remaining: try an actual C6 OTA.
 4. ~~Gmail scopes~~ Decided: IMAP with app password. Open: "unread" currently counts every unread message in the Inbox, including the Promotions/Social tabs; decide whether to restrict to the Primary tab.

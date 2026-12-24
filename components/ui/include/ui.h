@@ -83,6 +83,10 @@ typedef struct {
      * w x h RGB565 pixels covering the screen. bg_load writes a short reason to err. */
     int  (*bg_list)(char (*names)[UI_BG_NAME_MAX], int max);
     bool (*bg_load)(const char *name, uint16_t *px, int w, int h, char *err, size_t err_size);
+    /* A page slide from what the panel shows to the screen in px (RGB565, stride bytes per
+     * row), coming in from the right (dir 1) or left (-1) in ms; the bottom keep_h rows stay
+     * put. Returns when it is over; false if it could not start (the page then just changes). */
+    bool (*slide)(const void *px, int32_t stride, int dir, int32_t keep_h, uint32_t ms);
 } ui_host_t;
 
 void ui_set_host(const ui_host_t *host);

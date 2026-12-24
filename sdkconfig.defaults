@@ -38,6 +38,8 @@ CONFIG_LV_OS_FREERTOS=y
 CONFIG_LV_USE_CUSTOM_MALLOC=y
 CONFIG_LV_USE_CLIB_STRING=y
 CONFIG_LV_USE_CLIB_SPRINTF=y
+# Page slides draw both pages into pictures first (ui.c)
+CONFIG_LV_USE_SNAPSHOT=y
 CONFIG_LV_DEF_REFR_PERIOD=15
 # One draw thread: uibench measured it ~12% faster than two on this UI, and it
 # saves a 16 KB internal-RAM stack.

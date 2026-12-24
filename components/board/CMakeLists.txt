@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "board.c" "lv_mem_psram.c"
+    SRCS "board.c" "board_slide.c" "lv_mem_psram.c"
     INCLUDE_DIRS "include"
     REQUIRES lvgl__lvgl esp_driver_i2c
     PRIV_REQUIRES
@@ -8,6 +8,9 @@ idf_component_register(
         heap
         esp_driver_gpio
         esp_driver_ledc
+        esp_driver_ppa
+        esp_mm
+        esp_timer
         espressif__esp_lvgl_adapter
         espressif__esp_lcd_touch
         espressif__esp_lcd_touch_gt911

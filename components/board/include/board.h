@@ -40,6 +40,15 @@ lv_display_t *board_display(void);
 bool board_lvgl_lock(int timeout_ms);
 void board_lvgl_unlock(void);
 
+/**
+ * Slide from what the panel shows to the screen in `px` (the landscape screen, RGB565,
+ * `stride` bytes per row), straight in the panel's frame buffers (board_slide.c). It comes
+ * in from the right (dir 1) or the left (-1) in `ms`; the bottom `keep_h` rows stay put.
+ * Call from the LVGL task; returns when the slide is over and LVGL has the panel back.
+ * false: it could not start (no memory, headless), nothing changed on the panel.
+ */
+bool board_slide(const void *px, int32_t stride, int dir, int32_t keep_h, uint32_t ms);
+
 /** Set backlight brightness, 0-100 percent. */
 esp_err_t board_backlight_set(uint8_t percent);
 

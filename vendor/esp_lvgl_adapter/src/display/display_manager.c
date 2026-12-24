@@ -390,6 +390,15 @@ void *display_manager_dummy_draw_get_free_buf(lv_display_t *disp)
     return buf;
 }
 
+void *display_manager_get_shown_buf(lv_display_t *disp)
+{
+    esp_lv_adapter_display_node_t *node = disp ? display_manager_find_node(disp) : NULL;
+    if (!node || !node->bridge || !node->bridge->get_shown_buf) {
+        return NULL;
+    }
+    return node->bridge->get_shown_buf(node->bridge);
+}
+
 esp_err_t display_manager_dummy_draw_flush_buf(lv_display_t *disp, void *frame_buffer)
 {
     ESP_RETURN_ON_FALSE(disp, ESP_ERR_INVALID_ARG, TAG, "Display handle cannot be NULL");

@@ -7,7 +7,7 @@ with `override_path`, so the component manager no longer downloads it.
 
 ## Changes
 
-All changes are behind `CONFIG_ESP_LVGL_ADAPTER_PARTIAL_ROTATE_ASYNC` (off by default; on in
+All changes but the last are behind `CONFIG_ESP_LVGL_ADAPTER_PARTIAL_ROTATE_ASYNC` (off by default; on in
 the project's `sdkconfig.defaults`). With the option off the code behaves like 0.8.0.
 
 - `Kconfig`: the option.
@@ -24,6 +24,11 @@ the project's `sdkconfig.defaults`). With the option off the code behaves like 0
   flight, and the frame's last strip (rotated synchronously, as before) finds all earlier
   strips in the frame buffer before the frame is handed to the panel. LVGL's flush wait
   sleeps on a semaphore instead of spinning.
+
+- `esp_lv_adapter_get_shown_buf()` (always present, not behind the option): the frame buffer
+  last handed to the panel, through a new optional bridge entry `get_shown_buf` (v9 bridge
+  only). The project's page slide (`components/board/board_slide.c`) copies the page on
+  screen from it instead of drawing it again.
 
 Measured with `uibench` (headless, 360 MHz, full repaint of every page): 71.6 ms with one
 160-row buffer, 59.7 ms with two.

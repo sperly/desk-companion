@@ -85,6 +85,13 @@ struct esp_lv_adapter_display_bridge {
     void *(*dummy_draw_get_free_buf)(esp_lv_adapter_display_bridge_t *bridge);
 
     /**
+     * @brief Local change: the frame buffer last handed to the panel (shown, or about to be)
+     *
+     * Optional; NULL when the bridge does not track it.
+     */
+    void *(*get_shown_buf)(esp_lv_adapter_display_bridge_t *bridge);
+
+    /**
      * @brief Submit a complete frame buffer in dummy draw mode
      *
      * Submits the frame and obtains the next writable buffer, waiting if needed.

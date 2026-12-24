@@ -114,6 +114,11 @@ void *display_manager_dummy_draw_get_free_buf(lv_display_t *disp);
 esp_err_t display_manager_dummy_draw_flush_buf(lv_display_t *disp, void *frame_buffer);
 
 /**
+ * @brief Local change: the frame buffer last handed to the panel, or NULL
+ */
+void *display_manager_get_shown_buf(lv_display_t *disp);
+
+/**
  * @brief Request a full refresh on the specified display
  *
  * Marks the entire active screen as dirty so that LVGL will redraw on the next cycle.

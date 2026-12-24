@@ -15,13 +15,22 @@
  * hold), then drag the card. A gap shows where it will land. Hold it at the left or
  * right screen edge to carry it to the next page with room for it, or to a new page
  * when there is none. Releasing drops it in the gap and saves the layout through the host.
+ *
+ * Swiping slides the next page in. The screen as it will be is drawn once into a picture
+ * (lv_snapshot, 1.8 MB in PSRAM) and the host slides the panel to it (ui_host_t.slide; on the
+ * device straight in the frame buffers, see components/board/board_slide.c), so no card is
+ * drawn during the SLIDE_MS of the slide. The status strip stays put. Without a host slide
+ * (the simulator) or memory for the picture the page changes at once.
  */
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "esp_log.h"
 #include "ui_internal.h"
+
+static const char *TAG = "ui";
 
 #define SCREEN_W   1920
 #define SCREEN_H   480
@@ -42,6 +51,7 @@
 #define HOLD_SLOP  24           /* moving further than this while holding cancels */
 #define EDGE_W     90           /* screen edge zone that carries a card to the next page */
 #define EDGE_MS    600          /* how long to hold in the edge zone */
+#define SLIDE_MS   320          /* page slide */
 #define NEW_PAGE_FILL 3         /* an enabled widget joins the last page while it has fewer */
 
 #define EMPTY      (-1)
@@ -682,18 +692,68 @@ static void build_drag_parts(void)
 
 /* ============================================================ Page changes == */
 
-/* Swipe left/right changes the page. Not yet tested on the real touch panel (requirement U-3). */
+static void dots_show(int idx)
+{
+    for (int i = 0; i < MAX_PAGES; i++) {
+        lv_obj_remove_style(s_dots[i], NULL, 0);
+        lv_obj_add_style(s_dots[i], i == idx ? &g_st.dot_on : &g_st.dot, 0);
+        lv_obj_set_size(s_dots[i], i == idx ? 40 : 14, 14);
+    }
+}
+
+/* Change to page `to` with a slide, coming in from the right (dir 1) or the left (-1). The
+ * screen as it will be is drawn once into a picture; the host slides to it from what the
+ * panel shows and returns when done, and LVGL then redraws the screen as usual. */
+static void slide_to(int to, int dir)
+{
+    const ui_host_t *h = ui_host();
+    if (!h->slide || to == s_current) {
+        ui_show_page(to);
+        return;
+    }
+    const uint32_t t0 = lv_tick_get();
+    ui_show_page(to);
+    lv_draw_buf_t *pic = lv_snapshot_take(s_screen, LV_COLOR_FORMAT_RGB565);
+    if (!pic) {
+        ESP_LOGW(TAG, "no memory for a page slide");
+        return;
+    }
+    const uint32_t drawn_ms = lv_tick_elaps(t0);
+    if (h->slide(pic->data, (int32_t)pic->header.stride, dir, STRIP_H, SLIDE_MS)) {
+        ESP_LOGI(TAG, "slide: next screen drawn in %u ms", (unsigned)drawn_ms);
+    }
+    lv_draw_buf_destroy(pic);
+}
+
+/* A swipe that starts on the screen or a card counts. One on a sheet (scrolling the settings
+ * cards) reaches the screen too, as LVGL sends a gesture to the first object that does not
+ * pass it on, and must not change the page behind the sheet. */
+static bool on_dashboard(lv_obj_t *o)
+{
+    if (o == s_screen) {
+        return true;
+    }
+    for (; o; o = lv_obj_get_parent(o)) {
+        for (int i = 0; i < MAX_PAGES; i++) {
+            if (o == s_page[i]) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 static void gesture_cb(lv_event_t *e)
 {
     (void)e;
-    if (s_drag.widget >= 0 || s_npages < 2) {
+    if (s_drag.widget >= 0 || s_npages < 2 || !on_dashboard(lv_indev_get_active_obj())) {
         return;
     }
     const lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
     if (dir == LV_DIR_LEFT) {
-        ui_show_page((s_current + 1) % s_npages);
+        slide_to((s_current + 1) % s_npages, 1);
     } else if (dir == LV_DIR_RIGHT) {
-        ui_show_page((s_current + s_npages - 1) % s_npages);
+        slide_to((s_current + s_npages - 1) % s_npages, -1);
     }
 }
 
@@ -761,15 +821,9 @@ void ui_show_page(int idx)
     }
     s_current = idx;
     for (int i = 0; i < MAX_PAGES; i++) {
-        if (i == idx) {
-            lv_obj_remove_flag(s_page[i], LV_OBJ_FLAG_HIDDEN);
-        } else {
-            lv_obj_add_flag(s_page[i], LV_OBJ_FLAG_HIDDEN);
-        }
-        lv_obj_remove_style(s_dots[i], NULL, 0);
-        lv_obj_add_style(s_dots[i], i == idx ? &g_st.dot_on : &g_st.dot, 0);
-        lv_obj_set_size(s_dots[i], i == idx ? 40 : 14, 14);
+        lv_obj_set_hidden(s_page[i], i != idx);
     }
+    dots_show(idx);
 }
 
 void ui_set_theme(int idx)

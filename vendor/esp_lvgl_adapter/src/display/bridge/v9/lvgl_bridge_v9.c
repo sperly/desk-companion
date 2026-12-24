@@ -944,6 +944,7 @@ static esp_err_t display_bridge_v9_dummy_draw_blit(esp_lv_adapter_display_bridge
                                                    bool wait);
 static esp_err_t display_bridge_v9_wait_dummy_draw_done(esp_lv_adapter_display_bridge_t *bridge, int32_t timeout_ms);
 static void *display_bridge_v9_dummy_draw_get_free_buf(esp_lv_adapter_display_bridge_t *bridge);
+static void *display_bridge_v9_get_shown_buf(esp_lv_adapter_display_bridge_t *bridge);
 static esp_err_t display_bridge_v9_dummy_draw_flush_buf(esp_lv_adapter_display_bridge_t *bridge,
                                                         void *frame_buffer);
 static bool display_bridge_v9_handle_vsync(esp_lv_adapter_display_bridge_v9_t *impl);
@@ -1126,6 +1127,7 @@ esp_lv_adapter_display_bridge_t *esp_lv_adapter_display_bridge_v9_create(const e
     impl->base.dummy_draw_blit = display_bridge_v9_dummy_draw_blit;
     impl->base.wait_dummy_draw_done = display_bridge_v9_wait_dummy_draw_done;
     impl->base.dummy_draw_get_free_buf = display_bridge_v9_dummy_draw_get_free_buf;
+    impl->base.get_shown_buf = display_bridge_v9_get_shown_buf;
     impl->base.dummy_draw_flush_buf = display_bridge_v9_dummy_draw_flush_buf;
     impl->base.update_panel = display_bridge_v9_update_panel;
     impl->base.set_area_rounder = display_bridge_v9_set_area_rounder;
@@ -1686,6 +1688,13 @@ static void *display_bridge_v9_dummy_draw_get_free_buf(esp_lv_adapter_display_br
         return NULL;
     }
     return impl->draw_fb;
+}
+
+/* Local change: what the panel shows, or will once the pending switch happens. */
+static void *display_bridge_v9_get_shown_buf(esp_lv_adapter_display_bridge_t *bridge)
+{
+    esp_lv_adapter_display_bridge_v9_t *impl = (esp_lv_adapter_display_bridge_v9_t *)bridge;
+    return impl ? impl->disp_fb : NULL;
 }
 
 /* Strategy 1: two-buffer DOUBLE_FULL / DOUBLE_DIRECT, wait for the panel switch. */

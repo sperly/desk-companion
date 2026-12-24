@@ -1263,6 +1263,15 @@ esp_err_t esp_lv_adapter_dummy_draw_blit(lv_display_t *disp,
     return ret;
 }
 
+void *esp_lv_adapter_get_shown_buf(lv_display_t *disp)
+{
+    if (!s_ctx.inited || !disp) {
+        return NULL;
+    }
+
+    return display_manager_get_shown_buf(disp);
+}
+
 void *esp_lv_adapter_dummy_draw_get_free_buf(lv_display_t *disp)
 {
     if (!s_ctx.inited || !disp) {
