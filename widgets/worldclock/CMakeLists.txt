@@ -8,6 +8,6 @@ endif()
 
 idf_component_register(
     SRCS ${srcs}
-    PRIV_REQUIRES ui lvgl__lvgl settings
+    PRIV_REQUIRES ui lvgl__lvgl settings net
     WHOLE_ARCHIVE
 )

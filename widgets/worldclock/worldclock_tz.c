@@ -1,5 +1,6 @@
 /*
- * The city list and a small evaluator for POSIX TZ rules ("CET-1CEST,M3.5.0,M10.5.0/3"),
+ * The names of the cities (the list itself is net_zones, shared with Settings > Time) and
+ * a small evaluator for POSIX TZ rules ("CET-1CEST,M3.5.0,M10.5.0/3"),
  * so each city's time is computed without switching the process-wide TZ that the rest
  * of the firmware uses.
  */
@@ -10,69 +11,12 @@
 
 #include "worldclock.h"
 
-/* Alphabetical. Rules as in the IANA database's POSIX footers (2025). */
-const worldclock_city_t worldclock_cities[] = {
-    { "Amsterdam",     "CET-1CEST,M3.5.0,M10.5.0/3" },
-    { "Anchorage",     "AKST9AKDT,M3.2.0,M11.1.0" },
-    { "Athens",        "EET-2EEST,M3.5.0/3,M10.5.0/4" },
-    { "Auckland",      "NZST-12NZDT,M9.5.0,M4.1.0/3" },
-    { "Bangkok",       "<+07>-7" },
-    { "Beijing",       "CST-8" },
-    { "Berlin",        "CET-1CEST,M3.5.0,M10.5.0/3" },
-    { "Buenos Aires",  "<-03>3" },
-    { "Cairo",         "EET-2EEST,M4.5.5/0,M10.5.4/24" },
-    { "Chicago",       "CST6CDT,M3.2.0,M11.1.0" },
-    { "Copenhagen",    "CET-1CEST,M3.5.0,M10.5.0/3" },
-    { "Denver",        "MST7MDT,M3.2.0,M11.1.0" },
-    { "Dubai",         "<+04>-4" },
-    { "Dublin",        "IST-1GMT0,M10.5.0,M3.5.0/1" },
-    { "Helsinki",      "EET-2EEST,M3.5.0/3,M10.5.0/4" },
-    { "Hong Kong",     "HKT-8" },
-    { "Honolulu",      "HST10" },
-    { "Istanbul",      "<+03>-3" },
-    { "Jakarta",       "WIB-7" },
-    { "Jerusalem",     "IST-2IDT,M3.4.4/26,M10.5.0" },
-    { "Johannesburg",  "SAST-2" },
-    { "Kathmandu",     "<+0545>-5:45" },
-    { "Kyiv",          "EET-2EEST,M3.5.0/3,M10.5.0/4" },
-    { "Lagos",         "WAT-1" },
-    { "Lisbon",        "WET0WEST,M3.5.0/1,M10.5.0" },
-    { "London",        "GMT0BST,M3.5.0/1,M10.5.0" },
-    { "Los Angeles",   "PST8PDT,M3.2.0,M11.1.0" },
-    { "Madrid",        "CET-1CEST,M3.5.0,M10.5.0/3" },
-    { "Manila",        "PST-8" },
-    { "Mexico City",   "CST6" },
-    { "Moscow",        "MSK-3" },
-    { "Mumbai",        "IST-5:30" },
-    { "Nairobi",       "EAT-3" },
-    { "New York",      "EST5EDT,M3.2.0,M11.1.0" },
-    { "Oslo",          "CET-1CEST,M3.5.0,M10.5.0/3" },
-    { "Paris",         "CET-1CEST,M3.5.0,M10.5.0/3" },
-    { "Reykjavik",     "GMT0" },
-    { "Rome",          "CET-1CEST,M3.5.0,M10.5.0/3" },
-    { "San Francisco", "PST8PDT,M3.2.0,M11.1.0" },
-    { "Santiago",      "<-04>4<-03>,M9.1.6/24,M4.1.6/24" },
-    { "Sao Paulo",     "<-03>3" },
-    { "Seoul",         "KST-9" },
-    { "Singapore",     "<+08>-8" },
-    { "Stockholm",     "CET-1CEST,M3.5.0,M10.5.0/3" },
-    { "Sydney",        "AEST-10AEDT,M10.1.0,M4.1.0/3" },
-    { "Tehran",        "<+0330>-3:30" },
-    { "Tokyo",         "JST-9" },
-    { "Toronto",       "EST5EDT,M3.2.0,M11.1.0" },
-    { "UTC",           "UTC0" },
-    { "Vancouver",     "PST8PDT,M3.2.0,M11.1.0" },
-    { "Warsaw",        "CET-1CEST,M3.5.0,M10.5.0/3" },
-};
-const int worldclock_city_count = sizeof(worldclock_cities) / sizeof(worldclock_cities[0]);
-
-#define N_CITIES (sizeof(worldclock_cities) / sizeof(worldclock_cities[0]))
-const char *worldclock_city_names[N_CITIES + 1];
+const char *worldclock_city_names[NET_ZONE_N + 1];
 
 /* The names for the ENUM settings, filled in before the settings group registers. */
 void worldclock_names_fill(void)
 {
-    for (size_t i = 0; i < N_CITIES; i++) {
+    for (int i = 0; i < NET_ZONE_N; i++) {
         worldclock_city_names[i] = worldclock_cities[i].name;
     }
 }

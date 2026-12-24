@@ -141,10 +141,16 @@ void ui_unlock(void)
 
 void ui_settings_page_add(const char *name, const ui_settings_page_t *page)
 {
-    if (name && page && s_core_page_n < MAX_CORE_PAGES) {
-        s_core_pages[s_core_page_n].name = name;
-        s_core_pages[s_core_page_n++].page = page;
+    if (!name || !page || s_core_page_n >= MAX_CORE_PAGES) {
+        return;
     }
+    int i = s_core_page_n++;
+    while (i > 0 && s_core_pages[i - 1].page->order > page->order) {   /* sorted by order */
+        s_core_pages[i] = s_core_pages[i - 1];
+        i--;
+    }
+    s_core_pages[i].name = name;
+    s_core_pages[i].page = page;
 }
 
 int ui_core_page_n(void)

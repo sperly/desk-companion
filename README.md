@@ -122,8 +122,11 @@ widget switches. Changes in `sdkconfig.defaults` take effect after deleting `sdk
 
 ### 2. On the device (touch screen and serial console)
 
-The gear button on the status strip opens Settings: theme, brightness, the place for weather, sun
-and moon, the dashboard layout, and the settings of each widget. The serial console is the USB
+The gear button on the status strip opens Settings: theme, brightness, Wi-Fi, time, the place for
+weather, sun and moon, the dashboard layout, and the settings of each widget. Settings > Wi-Fi lists
+the networks nearby: tap one and type its password on the screen. Settings > Time shows when the
+clock was last set over NTP, and has the timezone (a city on a wheel) and the NTP server. Networks
+that hide their name are set with the `wifi` command below. The serial console is the USB
 Serial/JTAG port at 115200 baud; type `help` at the `desk>` prompt. Useful commands:
 
 | Command | What it does |
@@ -145,7 +148,7 @@ Common settings:
 | Key | Meaning |
 |-----|---------|
 | `wifi.ssid`, `wifi.pass` | Wi-Fi network and password |
-| `time.tz` | POSIX timezone, for example `CET-1CEST,M3.5.0,M10.5.0/3` |
+| `time.tz` | POSIX timezone, for example `CET-1CEST,M3.5.0,M10.5.0/3` (Settings > Time sets it from a city) |
 | `time.ntp` | NTP server |
 | `display.brightness` | Backlight in percent |
 | `ui.theme` | Look of the interface |

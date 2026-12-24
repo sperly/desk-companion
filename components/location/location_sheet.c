@@ -47,6 +47,7 @@ static const ui_settings_page_t s_page = {
     .button = "Change place",
     .button_new = "Choose place",
     .open = location_sheet_open,
+    .order = 30,                    /* after Wi-Fi and Time */
 };
 UI_SETTINGS_PAGE_REGISTER("location", s_page)
 

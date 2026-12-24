@@ -14,6 +14,7 @@
 #include <time.h>
 
 #include "backgrounds.h"
+#include "board.h"
 #include "lvgl.h"
 #include "settings.h"
 #include "ui.h"
@@ -39,12 +40,16 @@ static void touch_read(lv_indev_t *indev, lv_indev_data_t *data)
     data->state = s_touch.down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
-/* Advance simulated time, letting LVGL read the touch every 10 ms. */
+/* Advance simulated time, letting LVGL read the touch every 10 ms. The main thread holds
+ * the LVGL lock all along and lets go of it only between ticks, for the threads of the
+ * sheets (the Wi-Fi scan, the place search) to show their results. */
 static void run_ms(uint32_t ms)
 {
     for (uint32_t t = 0; t < ms; t += 10) {
         s_ms += 10;
         lv_timer_handler();
+        board_lvgl_unlock();
+        board_lvgl_lock(-1);
     }
 }
 
@@ -122,11 +127,12 @@ static void shot(lv_display_t *d, const char *dir, const char *theme, const char
 
 static bool host_lock(void)
 {
-    return true;                    /* one thread: nothing else touches LVGL */
+    return board_lvgl_lock(-1);     /* a recursive mutex: the main thread holds it already */
 }
 
 static void host_unlock(void)
 {
+    board_lvgl_unlock();
 }
 
 static void host_import(char *msg, size_t n)
@@ -278,6 +284,7 @@ static void drag_demo(lv_display_t *d, const char *dir)
 
 int sim_shots(const char *dir, const char *only_theme)
 {
+    board_lvgl_lock(-1);            /* held to the end; run_ms() lets other threads in */
     lv_init();
     lv_tick_set_cb(tick_ms);
     s_fb = malloc((size_t)W * H * 4);

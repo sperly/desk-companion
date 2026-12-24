@@ -77,11 +77,14 @@ typedef struct ui_settings_page {
 
     /* A sheet of the widget's own instead of the generated one (ui_sheet_* below). */
     void (*open)(void);
+
+    uint8_t order;                  /* core pages only: place among them, low first */
 } ui_settings_page_t;
 
 /**
- * A Settings card that belongs to no widget: a core service's (the location). It comes
- * before the widgets' cards. `name` is what ui_settings_page_open() takes.
+ * A Settings card that belongs to no widget: a core service's (Wi-Fi, time, location).
+ * These come before the widgets' cards, sorted by page->order. `name` is what
+ * ui_settings_page_open() takes.
  */
 void ui_settings_page_add(const char *name, const ui_settings_page_t *page);
 #define UI_SETTINGS_PAGE_REGISTER(name_, page_) \
@@ -261,6 +264,12 @@ lv_obj_t *ui_button(lv_obj_t *parent, int32_t w, int32_t h, const lv_style_t *st
 lv_obj_t *ui_one_line(lv_obj_t *parent, const lv_style_t *style, const char *text);   /* full width, "..." */
 lv_obj_t *ui_text_field(lv_obj_t *parent);      /* one-line text area in the shared look */
 void      ui_keyboard_style(lv_obj_t *kb);      /* button matrix as an on-screen keyboard */
+
+/* Full on-screen keyboard: digits, letters, capitals (ABC) and symbols (#+=), typing into
+ * the text area set with ui_keyboard_set_target(). The last key is labelled `action`
+ * ("Save", "Connect") and calls on_action(ctx). Position and size it like any object. */
+lv_obj_t *ui_keyboard_create(lv_obj_t *parent, const char *action, void (*on_action)(void *ctx), void *ctx);
+void      ui_keyboard_set_target(lv_obj_t *kb, lv_obj_t *ta);     /* a new target starts in lower case */
 
 /* ----------------------------------------------------------------- Sheets --- */
 

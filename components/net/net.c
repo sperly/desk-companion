@@ -52,6 +52,11 @@ static esp_timer_handle_t s_reconnect_timer;
 static uint32_t s_backoff_ms = RECONNECT_MIN_MS;
 static esp_netif_t *s_netif;
 static TaskHandle_t s_sntp_task;
+static TaskHandle_t s_worker;           /* see worker_task() */
+static void worker_task(void *arg);
+static volatile bool s_apply_pending;
+static volatile int8_t s_rssi;
+static volatile int s_rssi_fails;
 static EventGroupHandle_t s_ready_bits;
 #define BIT_CONNECTED   BIT0
 #define BIT_TIME_SYNCED BIT1
@@ -123,6 +128,7 @@ static esp_err_t ntp_sync_once(const char *host)
     }
     settimeofday(&tv, NULL);
     s_status.time_synced = true;
+    s_status.synced_at = tv.tv_sec;
     xEventGroupSetBits(s_ready_bits, BIT_TIME_SYNCED);
 
     struct tm tm;
@@ -161,8 +167,16 @@ static void apply_timezone(const net_cfg_t *cfg)
 
 /* ------------------------------------------------------------------ Wi-Fi --- */
 
+static volatile bool s_scanning;    /* a scan is running: connecting now would fail it */
+
+static void schedule_reconnect(void);
+
 static void reconnect_cb(void *arg)
 {
+    if (s_scanning) {
+        schedule_reconnect();           /* net_scan() reconnects when it is done */
+        return;
+    }
     esp_wifi_connect();
 }
 
@@ -225,6 +239,11 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
         s_backoff_ms = RECONNECT_MIN_MS;
         ESP_LOGI(TAG, "Got IP %s", s_status.ip);
         sntp_kick();
+        s_rssi = 0;
+        s_rssi_fails = 0;               /* a new link: ask the C6 again */
+        if (s_worker) {
+            xTaskNotifyGive(s_worker);
+        }
     }
 }
 
@@ -247,9 +266,18 @@ static void log_coprocessor_version(void)
 static void on_setting_changed(const char *key, void *ctx)
 {
     if (strncmp(key, "wifi.", 5) == 0) {
-        net_apply_wifi_settings();
-    } else {
-        net_apply_time_settings();
+        /* Not here: the caller may be the UI, and the C6 can take seconds to answer. A
+         * password and a name saved together are applied once. */
+        s_apply_pending = true;
+        if (s_worker) {
+            xTaskNotifyGive(s_worker);
+        }
+    } else if (strcmp(key, "time.ntp") == 0) {
+        net_apply_time_settings();      /* asks the new server at once */
+    } else if (strcmp(key, "time.tz") == 0) {
+        net_cfg_t cfg;                  /* the clock is still right: no need to ask NTP */
+        net_settings(&cfg);
+        apply_timezone(&cfg);
     }
 }
 
@@ -277,6 +305,8 @@ esp_err_t net_init(void)
 
     ESP_RETURN_ON_FALSE(xTaskCreate(sntp_task, "sntp", 5120, NULL, 3, &s_sntp_task) == pdPASS, ESP_ERR_NO_MEM, TAG,
                         "sntp task");
+    ESP_RETURN_ON_FALSE(xTaskCreate(worker_task, "net_worker", 4096, NULL, 3, &s_worker) == pdPASS, ESP_ERR_NO_MEM,
+                        TAG, "worker task");
 
     /* This brings up the SDIO link to the C6 and fails if the C6 does not answer. */
     const wifi_init_config_t init_cfg = WIFI_INIT_CONFIG_DEFAULT();
@@ -315,22 +345,135 @@ void net_apply_wifi_settings(void)
     }
 }
 
+/*
+ * Requests to the C6 go one at a time over SDIO and can wait seconds for an answer (on the
+ * pre-flashed C6 firmware each one also waits behind a FeatureControl request that times
+ * out every 5 s). So nothing the UI calls asks the C6: this task applies changed Wi-Fi
+ * settings and keeps the signal strength for net_get_status(). After a few unanswered
+ * strength requests it stops asking until the next connect; a scan fills it in too.
+ */
+#define RSSI_POLL_MS    30000
+#define RSSI_MAX_FAILS  3
+
+
+static void worker_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        if (s_apply_pending) {
+            s_apply_pending = false;
+            net_apply_wifi_settings();
+        }
+        wifi_ap_record_t ap;
+        if (s_status.connected && !s_scanning && s_rssi_fails < RSSI_MAX_FAILS) {
+            if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+                s_rssi = ap.rssi;
+                s_rssi_fails = 0;
+            } else if (++s_rssi_fails == RSSI_MAX_FAILS) {
+                ESP_LOGW(TAG, "The C6 does not report the signal strength; it is read from scans only");
+            }
+        }
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(RSSI_POLL_MS));
+    }
+}
+
 void net_get_status(net_status_t *out)
 {
     *out = s_status;
     net_cfg_t cfg;
     net_settings(&cfg);
     strlcpy(out->ssid, cfg.wifi_ssid, sizeof(out->ssid));
-    out->rssi = 0;
-    wifi_ap_record_t ap;
-    if (s_status.connected && esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
-        out->rssi = ap.rssi;
-    }
+    out->rssi = s_status.connected ? s_rssi : 0;
 }
 
 bool net_is_connected(void)
 {
     return s_status.connected;
+}
+
+static int ap_cmp(const void *a, const void *b)
+{
+    return ((const net_ap_t *)b)->rssi - ((const net_ap_t *)a)->rssi;
+}
+
+esp_err_t net_scan(net_ap_t *out, size_t max, size_t *count)
+{
+    *count = 0;
+    if (!s_status.started) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    /* A connection attempt in progress makes the scan fail, so stop trying while it runs. */
+    const bool was_connected = s_status.connected;
+    s_scanning = true;
+    if (!was_connected) {
+        esp_timer_stop(s_reconnect_timer);
+        esp_wifi_disconnect();
+    }
+    const wifi_scan_config_t sc = { .show_hidden = false };
+    esp_err_t err = esp_wifi_scan_start(&sc, true);
+    uint16_t n = 0;
+    wifi_ap_record_t *recs = NULL;
+    if (err == ESP_OK) {
+        esp_wifi_scan_get_ap_num(&n);
+        recs = calloc(n ? n : 1, sizeof(*recs));
+        if (!recs) {
+            err = ESP_ERR_NO_MEM;
+            esp_wifi_clear_ap_list();
+        } else {
+            err = esp_wifi_scan_get_ap_records(&n, recs);
+        }
+    }
+    s_scanning = false;
+    if (!was_connected) {
+        net_cfg_t cfg;
+        net_settings(&cfg);
+        if (cfg.wifi_ssid[0]) {
+            s_backoff_ms = RECONNECT_MIN_MS;
+            schedule_reconnect();
+        }
+    }
+    if (err != ESP_OK) {
+        free(recs);
+        ESP_LOGW(TAG, "Scan failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    /* Each name once, with its strongest signal. */
+    for (uint16_t i = 0; i < n; i++) {
+        const char *ssid = (const char *)recs[i].ssid;
+        if (!ssid[0]) {
+            continue;
+        }
+        size_t j = 0;
+        while (j < *count && strcmp(out[j].ssid, ssid) != 0) {
+            j++;
+        }
+        if (j == *count) {
+            if (*count == max) {
+                continue;
+            }
+            strlcpy(out[j].ssid, ssid, sizeof(out[j].ssid));
+            out[j].rssi = INT8_MIN;
+            (*count)++;
+        }
+        if (recs[i].rssi > out[j].rssi) {
+            out[j].rssi = recs[i].rssi;
+            out[j].secure = recs[i].authmode != WIFI_AUTH_OPEN && recs[i].authmode != WIFI_AUTH_OWE;
+        }
+    }
+    free(recs);
+    qsort(out, *count, sizeof(*out), ap_cmp);
+    if (was_connected) {
+        net_cfg_t cfg;
+        net_settings(&cfg);
+        for (size_t j = 0; j < *count; j++) {
+            if (strcmp(out[j].ssid, cfg.wifi_ssid) == 0) {
+                s_rssi = out[j].rssi;
+            }
+        }
+    }
+    ESP_LOGI(TAG, "Scan: %u networks", (unsigned)*count);
+    return ESP_OK;
 }
 
 esp_err_t net_wait_ready(uint32_t timeout_ms)

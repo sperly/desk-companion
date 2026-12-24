@@ -93,7 +93,6 @@ struct form {
     int nsteps;
     choice_t choice;            /* one ENUM as pictures, if the page draws one */
     int32_t step_rows[FORM_STEPS + 1];
-    bool upper;
     uint32_t msg_until;         /* lv_tick until which an action's message stays */
 };
 
@@ -499,6 +498,7 @@ static void form_status_refresh(form_t *f)
 static void form_focus(form_t *f, lv_obj_t *ta)
 {
     f->target = ta;
+    ui_keyboard_set_target(f->kb, ta);
     for (int i = 0; i < f->nfields; i++) {
         lv_obj_t *o = f->fields[i];
         if (o == ta) {
@@ -634,55 +634,11 @@ static void choices(lv_obj_t *row, choice_t *c)
 
 /* ---- Keyboard ---- */
 
-/* Full keyboard for addresses, passwords and ids. 5 rows; index comments are for the widths. */
-static const char *const KB_LOWER[] = {
-    "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "Del", "\n",     /* 0-10 */
-    "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "\n",            /* 11-20 */
-    "a", "s", "d", "f", "g", "h", "j", "k", "l", "@", "\n",            /* 21-30 */
-    "ABC", "z", "x", "c", "v", "b", "n", "m", ".", "_", "-", "\n",     /* 31-41 */
-    "+", " ", "Save", "",                                              /* 42-44 */
-};
-static const char *const KB_UPPER[] = {
-    "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "Del", "\n",
-    "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "\n",
-    "A", "S", "D", "F", "G", "H", "J", "K", "L", "@", "\n",
-    "abc", "Z", "X", "C", "V", "B", "N", "M", ".", "_", "-", "\n",
-    "+", " ", "Save", "",
-};
-
-static void kb_set_map(lv_obj_t *kb, bool upper)
-{
-    lv_buttonmatrix_set_map(kb, upper ? KB_UPPER : KB_LOWER);
-    lv_buttonmatrix_set_button_width(kb, 10, 2);    /* Del */
-    lv_buttonmatrix_set_button_width(kb, 31, 2);    /* ABC / abc */
-    lv_buttonmatrix_set_button_width(kb, 43, 6);    /* space */
-    lv_buttonmatrix_set_button_width(kb, 44, 3);    /* Save */
-}
-
 static void form_save(form_t *f);
 
-static void form_key_cb(lv_event_t *e)
+static void form_kb_action(void *ctx)
 {
-    form_t *f = lv_event_get_user_data(e);
-    lv_obj_t *kb = lv_event_get_target(e);
-    const uint32_t id = lv_buttonmatrix_get_selected_button(kb);
-    const char *t = id == LV_BUTTONMATRIX_BUTTON_NONE ? NULL : lv_buttonmatrix_get_button_text(kb, id);
-    if (!t) {
-        return;
-    }
-    if (strcmp(t, "ABC") == 0 || strcmp(t, "abc") == 0) {
-        f->upper = !f->upper;
-        kb_set_map(kb, f->upper);
-    } else if (strcmp(t, "Save") == 0) {
-        form_save(f);
-    } else if (f->target) {
-        if (strcmp(t, "Del") == 0) {
-            lv_textarea_delete_char(f->target);
-        } else {
-            lv_textarea_add_text(f->target, t);
-        }
-        lv_obj_add_state(f->target, LV_STATE_FOCUSED);   /* the key press may have taken it */
-    }
+    form_save(ctx);
 }
 
 /* ---- Load, save, clear, import ---- */
@@ -928,13 +884,9 @@ static form_t *build_form(const ui_settings_page_t *pg, const char *title)
     }
 
     if (f->nfields) {
-        lv_obj_t *kb = lv_buttonmatrix_create(f->sheet);
+        lv_obj_t *kb = ui_keyboard_create(f->sheet, "Save", form_kb_action, f);
         lv_obj_set_pos(kb, 820, MARGIN);
         lv_obj_set_size(kb, SCREEN_W - 820 - MARGIN, SCREEN_H - 2 * MARGIN);
-        lv_obj_remove_flag(kb, LV_OBJ_FLAG_CLICK_FOCUSABLE);   /* keep the field focused */
-        kb_set_map(kb, false);
-        ui_keyboard_style(kb);
-        lv_obj_add_event_cb(kb, form_key_cb, LV_EVENT_VALUE_CHANGED, f);
         f->kb = kb;
     }
     return f;
@@ -955,10 +907,6 @@ static void open_page(int idx)
         return;
     }
     f->msg_until = 0;
-    f->upper = false;
-    if (f->kb) {
-        kb_set_map(f->kb, false);
-    }
     form_load(f);
     form_status_refresh(f);
     ui_sheet_open(f->sheet);

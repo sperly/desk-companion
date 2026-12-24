@@ -69,7 +69,8 @@ endforeach()
 file(GLOB shim_src CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.c)
 file(GLOB core_src CONFIGURE_DEPENDS ${comp}/location/*.c ${comp}/ui/*.c)
 list(APPEND core_src
-    ${comp}/settings/settings.c ${comp}/net/net_settings.c ${comp}/audio/sounds.c
+    ${comp}/settings/settings.c ${comp}/net/net_settings.c ${comp}/net/net_zones.c
+    ${comp}/net/net_wifi_sheet.c ${comp}/net/net_time_sheet.c ${comp}/net/preview.c ${comp}/audio/sounds.c
     ${root}/main/ui_bridge.c ${root}/main/core_settings.c ${root}/main/sd_config.c
     ${root}/main/backgrounds.c)
 

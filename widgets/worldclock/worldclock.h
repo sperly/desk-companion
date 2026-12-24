@@ -3,7 +3,7 @@
 /*
  * World clock widget, internal interface between its parts:
  *   worldclock.c           the card and the widget descriptor
- *   worldclock_tz.c        the city list and POSIX time zone rules
+ *   worldclock_tz.c        the city names and POSIX time zone rules
  *   worldclock_settings.c  the settings group and the city picker sheet
  *   preview.c              mock settings for the simulator's screenshots
  */
@@ -14,14 +14,13 @@
 
 #define WORLDCLOCK_SLOTS 3
 
-typedef struct {
-    const char *name;           /* "New York" */
-    const char *tz;             /* POSIX TZ rule, e.g. "EST5EDT,M3.2.0,M11.1.0" */
-} worldclock_city_t;
+#include "net.h"
 
-extern const worldclock_city_t worldclock_cities[];
+/* The cities are the network component's time zones (net_zones), shared with Settings > Time. */
+typedef net_zone_t worldclock_city_t;
+#define worldclock_cities     net_zones
+#define worldclock_city_count net_zone_count
 extern const char *worldclock_city_names[];           /* for the ENUM settings, NULL-terminated */
-extern const int worldclock_city_count;
 void worldclock_names_fill(void);
 
 /**

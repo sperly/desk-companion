@@ -169,7 +169,7 @@ The device takes the place of the lamp controller of the `meeting-indicator` PC 
 | U-1 | Landscape 1920 x 480 layout, widgets as horizontal cards. | Decided |
 | U-2 | **Configurable number of pages** with **configurable widget order** (which widget on which page, and order). | Decided |
 | U-3 | Page indicator dots. Pages switch by swiping left/right (implemented, **untested on the real touch panel**). Tap on dots and auto-rotate are not decided. | Open |
-| U-4 | Fully touch-driven settings with on-screen keyboard. | Partly implemented: settings sheet (gear button) with theme, brightness and weather place; place picker with on-screen keyboard (å ä ö). Mail, Wi-Fi and time settings are still console-only. Not yet tested on the panel. |
+| U-4 | Fully touch-driven settings with on-screen keyboard. | Partly implemented: settings sheet (gear button) with theme, brightness and weather place; place picker with on-screen keyboard (å ä ö); generated forms for the widgets' settings (mail and others). Wi-Fi: scan, pick a network, type its password (hidden networks still need the console). Time: last NTP sync, timezone picked as a city, NTP server. The text pages share one keyboard (`ui_keyboard.c`). Verified on the panel: scan, connect with a typed password, NTP sync after connecting. |
 | U-5 | A single backlight level, set in settings. | Decided |
 
 ---
