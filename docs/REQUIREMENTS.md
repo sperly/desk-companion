@@ -158,7 +158,7 @@ The device takes the place of the lamp controller of the `meeting-indicator` PC 
 - W-MEET-3: Without Bluetooth in the build, or without Bluetooth in the C6 firmware, the widget shows "Bluetooth unavailable" and nothing else is affected.
 - Console: `meeting`, `meeting set <state>`, `meeting button`. The simulator shows the card with example data (no Bluetooth).
 - W-MEET-4: The C6 shares one radio between Wi-Fi and BLE, so the link can go quiet for longer than BlueZ's default 420 ms supervision timeout and drop (HCI 0x08). Once encrypted, the display asks for a 6 s timeout at a 30-50 ms interval (Linux rejects intervals outside its own 30-50 ms range).
-- Status: verified on hardware with the pre-flashed C6 (ESP-Hosted 2.12.9): Bluetooth over HCI works, the PC service pairs and gets `READY 1`. With the default timeout the link dropped within 2 min, even idle; with the 6 s timeout an idle link held for 6 min. Not yet tested for hours, or under Wi-Fi load.
+- Status: verified on hardware with the pre-flashed C6 (ESP-Hosted 2.12.9): Bluetooth over HCI works, the PC service pairs and gets `READY 1`. With the default timeout the link dropped within 2 min, even idle; with the 6 s timeout an idle link held for 6 min. Not yet tested for hours, or under Wi-Fi load. The pre-flashed 2.x C6 firmware starts its Bluetooth controller by itself and does not answer the 3.x host library's controller-init request, so the display only sends that request to 3.x firmware (verified: advertising 40 ms after boot, no RPC timeouts).
 
 ---
 

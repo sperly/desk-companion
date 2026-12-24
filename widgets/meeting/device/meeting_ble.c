@@ -19,6 +19,7 @@
 #include "sdkconfig.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "esp_log.h"
@@ -32,6 +33,7 @@ static const char *TAG = "meeting_ble";
 #if CONFIG_BT_NIMBLE_ENABLED && CONFIG_ESP_HOSTED_HOST_FEAT_BT
 
 #include "esp_hosted_bt_host_stack.h"
+#include "net.h"
 #include "host/ble_hs.h"
 #include "host/util/util.h"
 #include "nimble/nimble_port.h"
@@ -358,6 +360,16 @@ static bool stack_up(void)
     if (!s_hosted_up) {
         meeting_link_set(MEETING_LINK_STARTING, "");
         esp_hosted_bt_host_stack_cfg_t bt = ESP_HOSTED_BT_HOST_STACK_CONFIG_DEFAULT();
+        /* Only ESP-Hosted 3.x firmware on the C6 waits to be told to start its controller.
+         * Older firmware (the pre-flashed 2.x, which net.c cannot read the version of) starts
+         * it at boot and never answers the request; the setup would then resend it for
+         * minutes, each try waiting 5 s and holding up every other request to the C6. */
+        net_status_t ns;
+        net_get_status(&ns);
+        bt.bring_up_controller = ns.cp_fw[0] && atoi(ns.cp_fw) >= 3;
+        if (!bt.bring_up_controller) {
+            ESP_LOGI(TAG, "C6 firmware %s: its controller starts by itself", ns.cp_fw[0] ? ns.cp_fw : "2.x");
+        }
         const esp_err_t err = esp_hosted_bt_host_stack_setup(&bt);
         if (err != ESP_OK) {
             unavailable("C6 has no Bluetooth", err);
