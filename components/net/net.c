@@ -195,6 +195,10 @@ static esp_err_t configure_sta(const net_cfg_t *cfg)
     wc.sta.threshold.authmode = cfg->wifi_pass[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
     wc.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
     wc.sta.pmf_cfg.capable = true;
+    /* Of several access points with this name (a mesh, a repeater), the strongest, not
+     * the first one heard. */
+    wc.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    wc.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
     return esp_wifi_set_config(WIFI_IF_STA, &wc);
 }
 
@@ -212,9 +216,13 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
             }
             break;
         }
-        case WIFI_EVENT_STA_CONNECTED:
-            ESP_LOGI(TAG, "Associated");
+        case WIFI_EVENT_STA_CONNECTED: {
+            const wifi_event_sta_connected_t *ev = data;
+            ESP_LOGI(TAG, "Associated (channel %u, access point %02x:%02x:%02x:%02x:%02x:%02x)",
+                     (unsigned)ev->channel, ev->bssid[0], ev->bssid[1], ev->bssid[2], ev->bssid[3],
+                     ev->bssid[4], ev->bssid[5]);
             break;
+        }
         case WIFI_EVENT_STA_DISCONNECTED: {
             const wifi_event_sta_disconnected_t *ev = data;
             s_status.connected = false;
@@ -257,7 +265,7 @@ static void log_coprocessor_version(void)
         ESP_LOGI(TAG, "ESP32-P4 host library:         ESP-Hosted %u.%u.%u", ESP_HOSTED_VERSION_MAJOR_1,
                  ESP_HOSTED_VERSION_MINOR_1, ESP_HOSTED_VERSION_PATCH_1);
     } else {
-        ESP_LOGW(TAG, "Could not read the C6 firmware version (old firmware without the RPC?)");
+        ESP_LOGW(TAG, "Could not read the C6 firmware version: it needs ESP-Hosted 3.x (c6ota updates it)");
     }
 }
 

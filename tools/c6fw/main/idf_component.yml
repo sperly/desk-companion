@@ -1,0 +1,7 @@
+dependencies:
+  # The same ESP-Hosted as the P4's host library, so the two always match
+  espressif/esp_hosted:
+    version: '*'
+    override_path: ../../../managed_components/espressif__esp_hosted
+  idf:
+    version: '>=5.5'

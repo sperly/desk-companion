@@ -1,3 +1,7 @@
+#include <stdlib.h>
+
+#include "cJSON.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 
 #include "audio.h"
@@ -23,8 +27,21 @@ static void on_display_setting(const char *key, void *ctx)
     }
 }
 
+/*
+ * cJSON in PSRAM. A parsed response is thousands of small nodes (Spotify's queue alone is
+ * 100 KB of JSON), and small allocations go to internal RAM first, where they used up the
+ * DMA-capable RAM that ESP-Hosted takes its Wi-Fi frame buffers from: frames were dropped and
+ * connections timed out.
+ */
+static void *json_malloc(size_t size)
+{
+    void *p = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return p ? p : malloc(size);
+}
+
 void app_main(void)
 {
+    cJSON_InitHooks(&(cJSON_Hooks){ .malloc_fn = json_malloc, .free_fn = free });
     /* Every settings group (core, network, the widgets built in) registered itself before this. */
     ESP_ERROR_CHECK(settings_init());
     ESP_ERROR_CHECK(settings_add_listener("display.", on_display_setting, NULL));

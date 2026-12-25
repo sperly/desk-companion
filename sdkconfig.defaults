@@ -20,6 +20,23 @@ CONFIG_FREERTOS_HZ=1000
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_SPEED_200M=y
 CONFIG_SPIRAM_XIP_FROM_PSRAM=y
+# TLS buffers in PSRAM: in internal RAM (about 70 KB free with the display) the services'
+# connections ran out of memory (mbedtls_ssl_setup -0x008D) and starved ESP-Hosted's buffers
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+# ESP-Hosted takes each Wi-Fi frame buffer from internal DMA RAM (its queue alone is 30 KB).
+# Small allocations filled internal RAM down to the reserve and frames were dropped: keep
+# more in reserve, so they spill to PSRAM sooner, and put the Bluetooth buffers in PSRAM.
+CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=65536
+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
+# Frames from the C6 are copied out of their DMA buffers on arrival (into PSRAM when internal
+# RAM is short), instead of being held until the app reads them: three TLS handshakes at boot
+# held them all, no DMA RAM was left for new frames, and the network froze until they timed
+# out. The C6's 3.x firmware bundles frames into reads of up to 15.5 KB: one such buffer, and
+# a shorter queue of frames waiting for lwIP.
+CONFIG_LWIP_L2_TO_L3_COPY=y
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_ESP_HOSTED_HOST_SDIO_RX_STAGING_SLOTS=1
+CONFIG_ESP_HOSTED_HOST_SDIO_RX_Q_SIZE=10
 CONFIG_CACHE_L2_CACHE_256KB=y
 CONFIG_CACHE_L2_CACHE_LINE_128B=y
 

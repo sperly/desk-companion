@@ -2,7 +2,7 @@
 # and their Settings cards (Wi-Fi, Time). WHOLE_ARCHIVE keeps the cards, which register
 # themselves and are referred to by nothing.
 idf_component_register(
-    SRCS "net.c" "net_settings.c" "net_zones.c" "net_wifi_sheet.c" "net_time_sheet.c"
+    SRCS "net.c" "net_settings.c" "net_zones.c" "net_wifi_sheet.c" "net_time_sheet.c" "net_cp_ota.c"
     INCLUDE_DIRS "include"
     REQUIRES esp_common settings
     PRIV_REQUIRES
@@ -17,5 +17,9 @@ idf_component_register(
         lwip
         espressif__esp_hosted
         espressif__esp_wifi_remote
+        esp_http_client
+        mbedtls
+        bootloader_support
+        esp_app_format
     WHOLE_ARCHIVE
 )

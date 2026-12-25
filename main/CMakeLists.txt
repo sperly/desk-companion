@@ -4,7 +4,7 @@ idf_component_register(
     SRCS "main.c" "core_settings.c" "ui_bridge.c" "ui_test.c" "ui_bench.c" "ui_bench_prof.c" "console.c" "sd_config.c" "backgrounds.c"
     INCLUDE_DIRS "."
     REQUIRES board settings audio net location ui sdcard
-    PRIV_REQUIRES lvgl__lvgl console esp_system esp_hw_support espressif__esp_new_jpeg esp_timer esp_mm esp_driver_ppa espressif__esp_lvgl_adapter lwip log
+    PRIV_REQUIRES lvgl__lvgl console esp_system esp_hw_support espressif__esp_new_jpeg esp_timer esp_mm esp_driver_ppa espressif__esp_lvgl_adapter lwip log espressif__cjson heap
 )
 
 # uibench's draw profiler: route LVGL's software draw functions through ui_bench_prof.c.

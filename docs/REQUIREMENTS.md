@@ -158,7 +158,7 @@ The device takes the place of the lamp controller of the `meeting-indicator` PC 
 - W-MEET-3: Without Bluetooth in the build, or without Bluetooth in the C6 firmware, the widget shows "Bluetooth unavailable" and nothing else is affected.
 - Console: `meeting`, `meeting set <state>`, `meeting button`. The simulator shows the card with example data (no Bluetooth).
 - W-MEET-4: The C6 shares one radio between Wi-Fi and BLE, so the link can go quiet for longer than BlueZ's default 420 ms supervision timeout and drop (HCI 0x08). Once encrypted, the display asks for a 6 s timeout at a 30-50 ms interval (Linux rejects intervals outside its own 30-50 ms range).
-- Status: verified on hardware with the pre-flashed C6 (ESP-Hosted 2.12.9): Bluetooth over HCI works, the PC service pairs and gets `READY 1`. With the default timeout the link dropped within 2 min, even idle; with the 6 s timeout an idle link held for 6 min. Not yet tested for hours, or under Wi-Fi load. The pre-flashed 2.x C6 firmware starts its Bluetooth controller by itself and does not answer the 3.x host library's controller-init request, so the display only sends that request to 3.x firmware (verified: advertising 40 ms after boot, no RPC timeouts).
+- Status: verified on hardware with the pre-flashed C6 (ESP-Hosted 2.12.9): Bluetooth over HCI works, the PC service pairs and gets `READY 1`. With the default timeout the link dropped within 2 min, even idle; with the 6 s timeout an idle link held for 6 min. Not yet tested for hours, or under Wi-Fi load. Since the C6 runs ESP-Hosted 3.1.0 (N-3) the display starts the C6's controller itself, which 2.x firmware never answered; advertising starts 150 ms after the link is up. The advertising interval is 546-760 ms instead of NimBLE's 30-60 ms default (W-MEET-4's shared radio). The PC connection has not been re-tested on 3.1.0.
 
 ---
 
@@ -225,10 +225,11 @@ Future: evening / scheduled dimming (D-2).
 |----|-------------|--------|
 | N-1 | Wi-Fi through the ESP32-C6 using `esp_wifi_remote` + `esp_hosted` over SDIO; Bluetooth LE through the same link (only the Meeting widget, 4.8). | Decided |
 | N-2 | All HTTPS APIs are called directly from the device; there is no backend server. | Decided |
-| N-3 | The C6 firmware can be updated from the P4 over the ESP-Hosted OTA RPC (begin, write, end, activate), from HTTPS or the `storage` partition. | Decided |
-| N-4 | At boot, log the C6 firmware version and check it supports the OTA RPC. **Verified: the pre-flashed C6 runs ESP-Hosted 2.12.9** and links with the host library 3.1.0 (the boot log notes a major-version mismatch, but Wi-Fi bring-up works). The OTA RPC with the activate step (needs 2.6.0 or newer) is therefore available. | Verified |
+| N-3 | The C6 firmware can be updated from the P4 over the ESP-Hosted OTA RPC (begin, write, end, activate): console `c6ota <http(s)://...bin | /sdcard/...bin>` (`components/net/net_cp_ota.c`). The image (the C6 app `.bin`, not the merged factory image) is checked to be an ESP32-C6 app, read whole into PSRAM, and sent with Wi-Fi stopped; then the C6 and the P4 restart. A failed transfer leaves the C6 on its old firmware. The C6 image is built from the same ESP-Hosted release as the host library (its `bleprph_wifi_coex` co-processor example: Wi-Fi and BLE over SDIO, 4 MB, two OTA slots). | Verified: the pre-flashed 2.12.9 updated to 3.1.0 |
+| N-4 | At boot, log the C6 firmware version (also in `status`). The C6 came with ESP-Hosted 2.12.9, which links with the 3.1.0 host library but does not answer its version request (5 s lost at boot), its controller start or its signal-strength request, and does not tell it how large its bundled reads are. **Verified: the C6 now runs 3.1.0**, matching the host (no mismatch at boot, version read in 0.2 s, bundled reads negotiated). | Verified |
 | N-5 | P4 firmware updates over HTTPS using the two OTA app slots. | Decided |
-| N-6 | Wi-Fi reconnects automatically. API failures never block the UI; widgets show stale data with an age indicator. | Decided |
+| N-6 | Wi-Fi reconnects automatically, to the strongest access point with the configured name (all-channel scan, sorted by signal: with a mesh it otherwise took the first one heard, at -80 dBm instead of -53). API failures never block the UI; widgets show stale data with an age indicator. | Decided; access point choice verified |
+| N-7 | Memory for the network with the display running. ESP-Hosted takes every Wi-Fi frame buffer from internal DMA-capable RAM, and with the display little of that is free. TLS buffers, the Bluetooth stack's buffers and cJSON trees are in PSRAM, and 64 KB of internal RAM is kept in reserve. Received frames are copied out of their DMA buffers on arrival (`LWIP_L2_TO_L3_COPY`, into PSRAM when internal RAM is short): otherwise the three TLS handshakes at boot held all of them, about 1 KB of DMA RAM was left, and the network froze until they timed out (in 4 of 6 boots). The 3.x C6 firmware bundles frames into reads of up to 15.5 KB: one such buffer (internal; in PSRAM, reads failed their CRC while the display was busy), and a queue of 10 frames. Settings in `sdkconfig.defaults`. | Verified: 6 of 6 boots load weather and news within 2 s of getting an IP; 41 KB DMA RAM free |
 
 ---
 
@@ -280,7 +281,7 @@ Future: evening / scheduled dimming (D-2).
 
 1. ~~Connect the display~~ Done: picture, rotation 90, touch at 0x5D, backlight controller at 0x45 found. Touch works. Swipes work (U-3). Remaining: check colours, and whether the backlight follows I2C 0x45 or the PWM pin.
 2. Verify the audio pin map and ES8311 against the Guition schematic; confirm a speaker is attached.
-3. ~~Check the C6 firmware version~~ Done: 2.12.9, OTA RPC supported. Remaining: try an actual C6 OTA.
+3. ~~Check the C6 firmware version~~ Done: 2.12.9, OTA RPC supported. ~~Try an actual C6 OTA~~ Done: updated to 3.1.0 with `c6ota` (N-3).
 4. ~~Gmail scopes~~ Decided: IMAP with app password. Open: "unread" currently counts every unread message in the Inbox, including the Promotions/Social tabs; decide whether to restrict to the Primary tab.
 5. Check current Spotify developer-app requirements.
 6. Decide the page-switching gesture (U-3).

@@ -102,8 +102,11 @@ static int cmd_status(int argc, char **argv)
         printf(" %s", ui_widget_at(i)->name);
     }
     printf("\n");
-    printf("heap    : %u KB internal free, %u KB PSRAM free\n",
+    printf("heap    : %u KB internal free (lowest %u KB, DMA %u KB, largest DMA block %u KB), %u KB PSRAM free\n",
            (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+           (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
+           (unsigned)(heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) / 1024),
+           (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) / 1024),
            (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
     return 0;
 }
@@ -439,6 +442,22 @@ static int cmd_sd(int argc, char **argv)
     return 0;
 }
 
+static int cmd_c6ota(int argc, char **argv)
+{
+    if (argc != 2) {
+        printf("usage: c6ota <http(s)://.../file.bin | /sdcard/file.bin>\n");
+        return 1;
+    }
+    if (strncmp(argv[1], SDCARD_MOUNT_POINT "/", strlen(SDCARD_MOUNT_POINT) + 1) == 0 && !sdcard_mounted() &&
+        sdcard_mount() != ESP_OK) {
+        printf("no uSD card found\n");
+        return 1;
+    }
+    const esp_err_t err = net_cp_update(argv[1]);     /* restarts the device when it works */
+    printf("C6 update: %s (the C6 keeps its current firmware)\n", esp_err_to_name(err));
+    return 1;
+}
+
 static int cmd_loglevel(int argc, char **argv)
 {
     static const char *names[] = { "none", "error", "warn", "info", "debug", "verbose" };
@@ -496,6 +515,8 @@ esp_err_t desk_console_start(void)
     reg("sd", "uSD card status; mount, unmount, test (write and read a file), or import DESK.CFG settings", "[mount|unmount|test|import]", cmd_sd);
     location_console();
     ui_widgets_console();           /* each widget built in adds its own commands */
+    reg("c6ota", "Update the ESP32-C6's firmware from a URL or a file, then restart", "<url|/sdcard/file.bin>",
+        cmd_c6ota);
     reg("loglevel", "Change log level of a tag (diagnostics)", "<tag|*> <level>", cmd_loglevel);
     reg("reboot", "Restart the device", NULL, cmd_reboot);
 

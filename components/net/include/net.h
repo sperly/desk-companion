@@ -96,6 +96,14 @@ esp_err_t net_scan(net_ap_t *out, size_t max, size_t *count);
  */
 esp_err_t net_wait_ready(uint32_t timeout_ms);
 
+/**
+ * @brief Update the ESP32-C6's firmware, then restart the P4 (does not return on success).
+ *
+ * @param where the C6 app image (.bin): an http(s):// URL or a file path (/sdcard/...)
+ * @return why it did not happen; the C6 then keeps the firmware it has
+ */
+esp_err_t net_cp_update(const char *where);
+
 #ifdef __cplusplus
 }
 #endif

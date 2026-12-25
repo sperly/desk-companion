@@ -11,6 +11,6 @@ endif()
 
 idf_component_register(
     SRCS ${srcs}
-    PRIV_REQUIRES ui lvgl__lvgl settings console log freertos bt espressif__esp_hosted espressif__cjson net
+    PRIV_REQUIRES ui lvgl__lvgl settings console log freertos bt espressif__esp_hosted espressif__cjson
     WHOLE_ARCHIVE
 )

@@ -19,7 +19,6 @@
 #include "sdkconfig.h"
 
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "esp_log.h"
@@ -33,7 +32,6 @@ static const char *TAG = "meeting_ble";
 #if CONFIG_BT_NIMBLE_ENABLED && CONFIG_ESP_HOSTED_HOST_FEAT_BT
 
 #include "esp_hosted_bt_host_stack.h"
-#include "net.h"
 #include "host/ble_hs.h"
 #include "host/util/util.h"
 #include "nimble/nimble_port.h"
@@ -51,6 +49,11 @@ void ble_store_config_init(void);
 /* Connection timing asked of the PC. BlueZ starts with a 420 ms supervision timeout, shorter
  * than the gaps the C6 can leave while its one radio serves Wi-Fi, so the link drops with
  * HCI 0x08. Linux rejects an interval outside its own range (30-50 ms by default). */
+/* Advertising every 0.55-0.76 s, not the stack's default 30-60 ms: the C6 has one radio for
+ * Wi-Fi and Bluetooth, and fast advertising held Wi-Fi up for seconds at a time (the first
+ * HTTPS requests after boot timed out). The PC still finds and reconnects within a second. */
+#define ADV_ITVL_MIN    874         /* 546.25 ms, in 0.625 ms units */
+#define ADV_ITVL_MAX    1216        /* 760 ms */
 #define CONN_ITVL_MIN   24          /* 30 ms, in 1.25 ms units */
 #define CONN_ITVL_MAX   40          /* 50 ms */
 #define CONN_TIMEOUT    600         /* 6 s, in 10 ms units */
@@ -213,7 +216,9 @@ static void adv_apply(void)
     }
     if (rc == 0) {
         const struct ble_gap_adv_params params = { .conn_mode = BLE_GAP_CONN_MODE_UND,
-                                                   .disc_mode = BLE_GAP_DISC_MODE_GEN };
+                                                   .disc_mode = BLE_GAP_DISC_MODE_GEN,
+                                                   .itvl_min = ADV_ITVL_MIN,
+                                                   .itvl_max = ADV_ITVL_MAX };
         rc = ble_gap_adv_start(s_own_addr_type, NULL, BLE_HS_FOREVER, &params, gap_event, NULL);
     }
     if (rc != 0) {
@@ -359,17 +364,9 @@ static bool stack_up(void)
 {
     if (!s_hosted_up) {
         meeting_link_set(MEETING_LINK_STARTING, "");
+        /* Needs ESP-Hosted 3.x firmware on the C6 (net.c logs its version), which starts its
+         * controller when told to; 2.x never answers that request (update it with c6ota). */
         esp_hosted_bt_host_stack_cfg_t bt = ESP_HOSTED_BT_HOST_STACK_CONFIG_DEFAULT();
-        /* Only ESP-Hosted 3.x firmware on the C6 waits to be told to start its controller.
-         * Older firmware (the pre-flashed 2.x, which net.c cannot read the version of) starts
-         * it at boot and never answers the request; the setup would then resend it for
-         * minutes, each try waiting 5 s and holding up every other request to the C6. */
-        net_status_t ns;
-        net_get_status(&ns);
-        bt.bring_up_controller = ns.cp_fw[0] && atoi(ns.cp_fw) >= 3;
-        if (!bt.bring_up_controller) {
-            ESP_LOGI(TAG, "C6 firmware %s: its controller starts by itself", ns.cp_fw[0] ? ns.cp_fw : "2.x");
-        }
         const esp_err_t err = esp_hosted_bt_host_stack_setup(&bt);
         if (err != ESP_OK) {
             unavailable("C6 has no Bluetooth", err);
