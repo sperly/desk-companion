@@ -16,6 +16,7 @@
 #include "backgrounds.h"
 #include "board.h"
 #include "lvgl.h"
+#include "schedule_sheet.h"
 #include "settings.h"
 #include "ui.h"
 
@@ -311,6 +312,7 @@ int sim_shots(const char *dir, const char *only_theme)
     static const ui_host_t host = { .lock = host_lock, .unlock = host_unlock, .import_sd_config = host_import,
                                     .bg_list = host_bg_list, .bg_load = host_bg_load };
     ui_set_host(&host);
+    schedule_sheet_register();
     ui_init(0);
     ui_previews_run(UI_PREVIEW_DATA, NULL);
 

@@ -71,7 +71,7 @@ file(GLOB core_src CONFIGURE_DEPENDS ${comp}/location/*.c ${comp}/ui/*.c)
 list(APPEND core_src
     ${comp}/settings/settings.c ${comp}/net/net_settings.c ${comp}/net/net_zones.c
     ${comp}/net/net_wifi_sheet.c ${comp}/net/net_time_sheet.c ${comp}/net/preview.c ${comp}/audio/sounds.c
-    ${root}/main/ui_bridge.c ${root}/main/core_settings.c ${root}/main/sd_config.c
+    ${root}/main/ui_bridge.c ${root}/main/core_settings.c ${root}/main/schedule_sheet.c ${root}/main/sd_config.c
     ${root}/main/backgrounds.c ${root}/main/stb_image_impl.c)
 
 file(GLOB_RECURSE lvgl_src RELATIVE ${lvgl}/src ${lvgl}/src/*.c)

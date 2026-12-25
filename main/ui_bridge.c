@@ -15,6 +15,7 @@
 #include "core_settings.h"
 #include "esp_log.h"
 #include "lvgl.h"
+#include "schedule_sheet.h"
 #include "net.h"
 #include "sd_config.h"
 #include "sdcard.h"
@@ -117,6 +118,7 @@ void ui_bridge_start(void)
         return;
     }
     ui_set_host(&s_host);
+    schedule_sheet_register();
     ui_init(cfg.theme);             /* each card shows what its service has so far */
     lv_timer_create(status_timer_cb, 2000, NULL);
     status_timer_cb(NULL);

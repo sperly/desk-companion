@@ -151,6 +151,7 @@ Common settings:
 | `time.tz` | POSIX timezone, for example `CET-1CEST,M3.5.0,M10.5.0/3` (Settings > Time sets it from a city) |
 | `time.ntp` | NTP server |
 | `display.brightness` | Backlight in percent |
+| `display.on_from`, `display.on_until` | When the screen stays lit, minutes after midnight (420 = 07:00); outside those hours it goes dark 2 minutes after the last touch. The same for both = lit all day (Settings > Schedule) |
 | `ui.theme` | Look of the interface |
 | `ui.backgrounds` | Background image per theme, `Midnight=lake.jpg;Aurora=sky.jpg` (see below) |
 | `ui.aurora.bg`, `ui.aurora.bg2`, `ui.aurora.card`, `ui.aurora.text`, `ui.aurora.accent`, `ui.aurora.accent2` | Aurora's colours, `#RRGGBB`, empty = as designed (see below) |

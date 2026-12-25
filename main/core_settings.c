@@ -41,6 +41,17 @@ static setting_def_t s_defs[] = {
       .help = "How see-through Aurora's cards are, 0 = solid, 100 = invisible",
       .type = SETTING_INT, .max = 100, .step = 5, .def_int = 80, .nvs_key = "ui_aur_glass",
       SETTING_FIELD(core_cfg_t, aurora_glass) },
+    /* When the screen stays lit (Settings > Schedule); outside those hours a touch lights it. */
+    { .key = "display.on_from", .label = "Screen on from", .flags = SETTING_HIDDEN, .unit = " min",
+      .help = "Minutes after midnight the screen stays lit from, e.g. 420 = 07:00 "
+              "(the same as display.on_until = lit all the time)",
+      .type = SETTING_INT, .max = CORE_DAY_MIN, .step = 15, .def_int = 0, .nvs_key = "on_from",
+      SETTING_FIELD(core_cfg_t, on_from) },
+    { .key = "display.on_until", .label = "Screen on until", .flags = SETTING_HIDDEN, .unit = " min",
+      .help = "Minutes after midnight the screen stays lit until, e.g. 1320 = 22:00; after it a touch "
+              "lights it for 2 minutes",
+      .type = SETTING_INT, .max = CORE_DAY_MIN, .step = 15, .def_int = 0, .nvs_key = "on_until",
+      SETTING_FIELD(core_cfg_t, on_until) },
 };
 
 static settings_group_t s_group = SETTINGS_GROUP("core", "Display", s_cfg, s_defs);
@@ -59,4 +70,19 @@ static void __attribute__((constructor)) core_settings_register(void)
 void core_settings(core_cfg_t *out)
 {
     settings_read(&s_group, out);
+}
+
+bool core_schedule_always(const core_cfg_t *c)
+{
+    return c->on_from % CORE_DAY_MIN == c->on_until % CORE_DAY_MIN;
+}
+
+bool core_schedule_on(const core_cfg_t *c, int minute)
+{
+    const int from = c->on_from % CORE_DAY_MIN, until = c->on_until % CORE_DAY_MIN;
+    if (from == until) {
+        return true;
+    }
+    return from < until ? minute >= from && minute < until      /* 07:00-22:00 */
+                        : minute >= from || minute < until;     /* 22:00-07:00, over midnight */
 }

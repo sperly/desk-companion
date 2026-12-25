@@ -19,8 +19,8 @@ Status legend: **Decided** = confirmed by the owner, **Verified** = checked on h
 | G-5 | The UI language is English. |
 | G-6 | The data and communication parts must run **without the display attached** (headless), so they can be developed and tested independently. |
 
-Out of scope for now: microphone/voice input, music playback, a companion backend server, Ethernet, evening/scheduled
-dimming (see D-2).
+Out of scope for now: microphone/voice input, music playback, a companion backend server, Ethernet, evening
+dimming to a lower level (see D-2).
 
 ---
 
@@ -171,6 +171,7 @@ The device takes the place of the lamp controller of the `meeting-indicator` PC 
 | U-3 | Page indicator dots. Pages switch by swiping left/right, with the next page sliding in (320 ms; the status strip stays put). Swipes that start on a settings sheet do not change the page. Tap on dots and auto-rotate are not decided. | Swipe and slide verified on the panel: 27-29 fps, the slide starts about 120 ms after the swipe. The slide is put together straight in the panel's frame buffers (`components/board/board_slide.c`); through LVGL it ran at 7-9 fps. When the background changes from left to right (an image, Aurora's gradient, Matrix's falling code) it stays still and the pages slide over it: the PPA lays both pages, drawn as pictures with transparency, over it in every frame. 27 fps; the slide starts about 210 ms after the swipe when the page left has not changed since the last slide (its picture is kept), about 400 ms when it has to be drawn again (a clock with a second hand); the old slide took about 220 ms on Aurora. Keeps about 5.5 MB of PSRAM while such a theme is shown. Open: dots, auto-rotate. |
 | U-4 | Fully touch-driven settings with on-screen keyboard. | Partly implemented: settings sheet (gear button) with theme, brightness and weather place; place picker with on-screen keyboard (å ä ö); generated forms for the widgets' settings (mail and others). Wi-Fi: scan, pick a network, type its password (hidden networks still need the console). Time: last NTP sync, timezone picked as a city, NTP server. The text pages share one keyboard (`ui_keyboard.c`). Verified on the panel: scan, connect with a typed password, NTP sync after connecting. |
 | U-5 | A single backlight level, set in settings. | Decided |
+| U-6 | Screen schedule (Settings > Schedule): two sliders in quarter hours set when the screen stays lit. The rest of the day it goes dark 2 minutes after the last touch; a touch lights it again and does nothing else. The same time on both: lit all day (the default). Until the clock is set over NTP the screen stays lit. | Implemented (`main/backlight.c`, `main/schedule_sheet.c`); verified on the panel: dark 2 minutes after the last touch, a touch lights it without pressing anything. |
 
 ---
 
@@ -205,7 +206,7 @@ Values are validated, stored in NVS and announced to listeners (for example `wif
 | Group | Settings |
 |-------|----------|
 | Network | Wi-Fi SSID and password, timezone, NTP server |
-| Display | Backlight level, rotation (90/270), language is fixed English |
+| Display | Backlight level, screen schedule, rotation (90/270), language is fixed English |
 | Pages | Number of pages, widget order per page |
 | Clock | 12/24 h, seconds, date format |
 | Gmail | Account credentials/tokens, number of messages (default 5), refresh 1-59 min |
@@ -215,7 +216,7 @@ Values are validated, stored in NVS and announced to listeners (for example `wif
 | Sound | Mail notification on/off, sound choice, volume, test button |
 | System | Firmware versions (P4 and C6), OTA actions, reboot, factory reset |
 
-Future: evening / scheduled dimming (D-2).
+Future: evening dimming to a lower level (D-2); the screen schedule (U-6) only turns it off.
 
 ---
 
@@ -256,7 +257,7 @@ Future: evening / scheduled dimming (D-2).
 ## 10. Deferred / future
 
 - D-1 Home Assistant or other extra widgets ("etc.").
-- D-2 Evening mode and scheduled dimming (times and levels).
+- D-2 Evening mode and scheduled dimming to a lower level (turning the screen off on a schedule is U-6).
 - D-3 Optional setup web page or BLE provisioning for credentials.
 - D-4 Flash encryption for stored tokens.
 - D-5 Hardware-accelerated image decoding for album art.

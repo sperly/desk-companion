@@ -27,6 +27,7 @@
 #include "esp_system.h"
 
 #include "audio.h"
+#include "backlight.h"
 #include "board.h"
 #include "core_settings.h"
 #include "location.h"
@@ -97,6 +98,9 @@ static int cmd_status(int argc, char **argv)
     printf("tz      : %s\n", cfg.timezone);
     printf("ntp     : %s\n", cfg.ntp_server);
     printf("bright  : %u %%\n", core.brightness);
+    char screen[80];
+    backlight_describe(screen, sizeof(screen));
+    printf("screen  : %s\n", screen);
     printf("widgets : %d built in:", ui_widget_n());
     for (int i = 0; i < ui_widget_n(); i++) {
         printf(" %s", ui_widget_at(i)->name);

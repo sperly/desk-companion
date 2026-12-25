@@ -5,6 +5,7 @@
 #include "esp_log.h"
 
 #include "audio.h"
+#include "backlight.h"
 #include "board.h"
 #include "console.h"
 #include "core_settings.h"
@@ -21,9 +22,7 @@ static const char *TAG = "desk";
 static void on_display_setting(const char *key, void *ctx)
 {
     if (board_has_display()) {
-        core_cfg_t cfg;
-        core_settings(&cfg);
-        board_backlight_set(cfg.brightness);
+        backlight_apply();
     }
 }
 
@@ -72,11 +71,9 @@ void app_main(void)
     ui_widgets_start();
 
     if (board_has_display()) {
-        core_cfg_t cfg;
-        core_settings(&cfg);
         ui_bridge_start();
-        /* Backlight on only after the first frame is ready. */
-        board_backlight_set(cfg.brightness);
+        /* Backlight on only after the first frame is ready; then it follows the schedule. */
+        backlight_start();
     } else {
         ESP_LOGW(TAG, "Running headless");
     }
