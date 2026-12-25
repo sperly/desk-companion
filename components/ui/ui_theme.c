@@ -429,6 +429,21 @@ const char *ui_background_error(void)
     return s_bg_err;
 }
 
+/* An image, the falling code or a sideways gradient: a page slide that moves the background
+ * shows it moving. */
+static uint32_t s_bg_gen = 1;
+
+uint32_t ui_background_gen(void)
+{
+    return s_bg_gen;
+}
+
+bool ui_background_moves(void)
+{
+    const ui_theme_t *t = &themes()[s_theme];
+    return s_bg_key[0] || t->rain || t->bg_mode == UI_BG_HORIZONTAL;
+}
+
 /* Calls fn for each "Theme=file" entry of the setting; stops when it returns true. */
 static void bg_entries(bool (*fn)(const char *theme, size_t theme_len, const char *file, size_t file_len, void *ctx),
                        void *ctx)
@@ -568,6 +583,7 @@ static bool bg_prepare(int idx, const ui_theme_t *t)
  * (it would run behind the text of the settings). */
 static void screen_style(int idx, const ui_theme_t *t)
 {
+    s_bg_gen++;
     lv_style_t *styles[] = { &g_st.screen, &g_st.sheet };
     const bool image = bg_prepare(idx, t);
     if (image) {

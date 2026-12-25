@@ -49,6 +49,20 @@ void board_lvgl_unlock(void);
  */
 bool board_slide(const void *px, int32_t stride, int dir, int32_t keep_h, uint32_t ms);
 
+/**
+ * The same slide with the background standing still (board_slide.c). First hand over the
+ * pictures, each turned and kept until the slide: which 0 the screen without its pages (RGB565,
+ * the whole screen), 1 the page before and 2 the page after (ARGB8888, w x h at x, y), each
+ * `stride` bytes per row; the caller may free a picture once this returns. Then
+ * Which 3 is the status strip (ARGB8888), laid over the background after it. Then
+ * board_slide_layers() runs the slide and lets go of them, but keeps the background and the
+ * page after: px NULL with which 0 uses the background again, with which 1 makes the kept
+ * page the next slide's page before (false if there is none). dir 0 lets go of everything.
+ * false: no memory or no panel, nothing changed on the panel.
+ */
+bool board_slide_layer(int which, const void *px, int32_t stride, int32_t x, int32_t y, int32_t w, int32_t h);
+bool board_slide_layers(int dir, uint32_t ms);
+
 /** Set backlight brightness, 0-100 percent. */
 esp_err_t board_backlight_set(uint8_t percent);
 

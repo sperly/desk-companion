@@ -48,6 +48,7 @@ void ui_aurora_reload(void);
 
 int  ui_page_count(void);
 void ui_show_page(int idx);
+void ui_swipe(int dir);                 /* as a swipe: slide to the next (1) or previous (-1) page */
 int  ui_current_page(void);
 
 /* ---- Dashboard layout ---- */
@@ -91,6 +92,14 @@ typedef struct {
      * row), coming in from the right (dir 1) or left (-1) in ms; the bottom keep_h rows stay
      * put. Returns when it is over; false if it could not start (the page then just changes). */
     bool (*slide)(const void *px, int32_t stride, int dir, int32_t keep_h, uint32_t ms);
+    /* The same with the background standing still: hand over the screen without its pages
+     * (which 0, RGB565, whole screen) and the pages before (1) and after (2) as ARGB8888
+     * pictures w x h at x, y, and the status strip (3, ARGB8888) to lay over the background;
+     * then slide_layers() runs it and lets go of them, keeping the background and the page
+     * after: px NULL reuses them (which 0, and 1 as the next page before; false: none).
+     * dir 0 lets go of all. Used when the background changes from left to right. Optional. */
+    bool (*slide_layer)(int which, const void *px, int32_t stride, int32_t x, int32_t y, int32_t w, int32_t h);
+    bool (*slide_layers)(int dir, uint32_t ms);
 } ui_host_t;
 
 void ui_set_host(const ui_host_t *host);

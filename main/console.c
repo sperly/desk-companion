@@ -337,6 +337,18 @@ static int cmd_theme(int argc, char **argv)
     return 0;
 }
 
+static int cmd_swipe(int argc, char **argv)
+{
+    const int dir = argc > 1 && strcmp(argv[1], "right") == 0 ? -1 : 1;
+    if (!board_has_display() || !board_lvgl_lock(1000)) {
+        printf("no display\n");
+        return 1;
+    }
+    ui_swipe(dir);
+    board_lvgl_unlock();
+    return 0;
+}
+
 static int cmd_uibench(int argc, char **argv)
 {
     return ui_bench_run();
@@ -511,6 +523,7 @@ esp_err_t desk_console_start(void)
     reg("netcheck", "DNS + raw NTP query from the device (diagnostics)", "[host]", cmd_netcheck);
     reg("theme", "List themes or switch the look of the UI", "[name]", cmd_theme);
     reg("uitest", "Show the display/touch hardware test screen", NULL, cmd_uitest);
+    reg("swipe", "Slide to the next page, as a swipe to the left (right: the previous page)", "[left|right]", cmd_swipe);
     reg("uibench", "Time how long the dashboard takes to draw, without a panel (once per boot)", NULL, cmd_uibench);
     reg("sd", "uSD card status; mount, unmount, test (write and read a file), or import DESK.CFG settings", "[mount|unmount|test|import]", cmd_sd);
     location_console();

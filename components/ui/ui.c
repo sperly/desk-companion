@@ -21,6 +21,12 @@
  * device straight in the frame buffers, see components/board/board_slide.c), so no card is
  * drawn during the SLIDE_MS of the slide. The status strip stays put. Without a host slide
  * (the simulator) or memory for the picture the page changes at once.
+ *
+ * When the background changes from left to right (an image, Aurora's sideways gradient, the
+ * falling code), moving it would show, so the pages slide over it instead: the host gets the
+ * two pages as pictures with transparency and the screen without them, and lays the pages
+ * over the background in every frame (slide_layered). It keeps the background and the page
+ * the slide ended on, and they are used again while unchanged.
  */
 
 #include <stdio.h>
@@ -58,6 +64,7 @@ static const char *TAG = "ui";
 #define GHOST      (-2)         /* the gap that marks where the dragged card will land */
 
 static lv_obj_t *s_screen;
+static lv_obj_t *s_strip;               /* Wi-Fi, page dots and the gear, at the bottom */
 static lv_obj_t *s_page[MAX_PAGES];
 static lv_obj_t *s_dots_box, *s_dots[MAX_PAGES];
 static lv_obj_t *s_wifi_icon, *s_wifi_text;
@@ -389,6 +396,7 @@ static lv_obj_t *build_page(void)
 static void build_strip(void)
 {
     lv_obj_t *strip = lv_obj_create(s_screen);
+    s_strip = strip;
     lv_obj_remove_style_all(strip);
     lv_obj_remove_flag(strip, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_pos(strip, 0, SCREEN_H - STRIP_H);
@@ -701,12 +709,126 @@ static void dots_show(int idx)
     }
 }
 
+/* A page as a picture with transparency, handed to the host as layer `which`. */
+static bool page_layer(const ui_host_t *h, int which, lv_obj_t *page)
+{
+    lv_draw_buf_t *pic = lv_snapshot_take(page, LV_COLOR_FORMAT_ARGB8888);
+    if (!pic) {
+        return false;
+    }
+    lv_area_t a;
+    lv_obj_get_coords(page, &a);
+    const bool ok = h->slide_layer(which, pic->data, (int32_t)pic->header.stride, a.x1, a.y1, lv_area_get_width(&a),
+                                   lv_area_get_height(&a));
+    lv_draw_buf_destroy(pic);
+    return ok;
+}
+
+/* The host keeps the picture of the page the last layered slide ended on. It is used again for
+ * the next slide while nothing on that page has been redrawn since (a clock without a second
+ * hand, between minutes); LVGL reports every area it is asked to redraw. */
+static int s_kept_page = -1;
+static bool s_kept_dirty;
+static uint32_t s_kept_bg;              /* ui_background_gen() of the host's background, 0: none */
+
+static void kept_drop(void)
+{
+    if (s_kept_page >= 0 || s_kept_bg) {
+        s_kept_page = -1;
+        s_kept_bg = 0;
+        ui_host()->slide_layers(0, 0);
+    }
+}
+
+/* The screen without its pages for the host (kept there until the background is restyled; the
+ * falling code changes all the time), and this slide's status strip to lay over it. */
+static bool background_layer(const ui_host_t *h, lv_obj_t *to_page)
+{
+    const bool rain = ui_theme_current()->rain;
+    if (rain || s_kept_bg != ui_background_gen() || !h->slide_layer(0, NULL, 0, 0, 0, 0, 0)) {
+        s_kept_bg = 0;
+        lv_obj_set_hidden(to_page, true);
+        lv_obj_set_hidden(s_strip, true);
+        lv_draw_buf_t *bg = lv_snapshot_take(s_screen, LV_COLOR_FORMAT_RGB565);
+        lv_obj_set_hidden(to_page, false);
+        lv_obj_set_hidden(s_strip, false);
+        const bool ok = bg && h->slide_layer(0, bg->data, (int32_t)bg->header.stride, 0, 0, SCREEN_W, SCREEN_H);
+        if (bg) {
+            lv_draw_buf_destroy(bg);
+        }
+        if (!ok) {
+            return false;
+        }
+        s_kept_bg = rain ? 0 : ui_background_gen();
+    }
+    return page_layer(h, 3, s_strip);
+}
+
+static void invalidate_cb(lv_event_t *e)
+{
+    const lv_area_t *a = lv_event_get_invalidated_area(e);
+    if (s_kept_page < 0 || s_kept_dirty || !a) {
+        return;
+    }
+    lv_area_t p;
+    lv_obj_get_coords(s_page[s_kept_page], &p);
+    s_kept_dirty = a->x1 <= p.x2 && a->x2 >= p.x1 && a->y1 <= p.y2 && a->y2 >= p.y1;
+}
+
+/* The slide with the background standing still (see ui_host_t.slide_layer): the page before
+ * (unless the host still has it), the page after and the screen without pages, each drawn
+ * once. false: not done, nothing changed. */
+static bool slide_layered(int to, int dir)
+{
+    const ui_host_t *h = ui_host();
+    if (!h->slide_layer || !h->slide_layers || !ui_background_moves()) {
+        kept_drop();
+        return false;
+    }
+    const uint32_t t0 = lv_tick_get();
+    lv_obj_t *from_page = s_page[s_current], *to_page = s_page[to];
+    const bool reuse = s_kept_page == s_current && !s_kept_dirty && h->slide_layer(1, NULL, 0, 0, 0, 0, 0);
+    s_kept_page = -1;
+    if (!reuse && !page_layer(h, 1, from_page)) {
+        h->slide_layers(0, 0);
+        return false;
+    }
+    const uint32_t t1 = lv_tick_get();
+    ui_show_page(to);
+    bool ok = page_layer(h, 2, to_page);
+    const uint32_t t2 = lv_tick_get();
+    const uint32_t bg_was = s_kept_bg;
+    ok = ok && background_layer(h, to_page);
+    if (!ok) {
+        ESP_LOGW(TAG, "no memory for a layered page slide");
+        s_kept_bg = 0;
+        h->slide_layers(0, 0);
+        return true;                    /* the page has changed, without a slide */
+    }
+    const uint32_t t3 = lv_tick_get();
+    if (h->slide_layers(dir, SLIDE_MS)) {
+        /* Kept from here: the redraw of the whole screen after the slide does not count. */
+        s_kept_page = to;
+        s_kept_dirty = false;
+        ESP_LOGI(TAG, "slide: pages drawn in %u%s + %u ms, background in %u ms%s", (unsigned)(t1 - t0),
+                 reuse ? " (kept)" : "", (unsigned)(t2 - t1), (unsigned)(t3 - t2),
+                 bg_was && bg_was == s_kept_bg ? " (kept)" : "");
+    } else {
+        s_kept_bg = 0;
+    }
+    return true;
+}
+
 /* Change to page `to` with a slide, coming in from the right (dir 1) or the left (-1). The
  * screen as it will be is drawn once into a picture; the host slides to it from what the
- * panel shows and returns when done, and LVGL then redraws the screen as usual. */
+ * panel shows and returns when done, and LVGL then redraws the screen as usual. When the
+ * background would show moving, the pages slide over it instead (slide_layered). */
 static void slide_to(int to, int dir)
 {
     const ui_host_t *h = ui_host();
+    if (to != s_current && slide_layered(to, dir)) {
+        return;
+    }
     if (!h->slide || to == s_current) {
         ui_show_page(to);
         return;
@@ -757,6 +879,13 @@ static void gesture_cb(lv_event_t *e)
     }
 }
 
+void ui_swipe(int dir)
+{
+    if (s_npages >= 2) {
+        slide_to((s_current + s_npages + (dir < 0 ? -1 : 1)) % s_npages, dir < 0 ? -1 : 1);
+    }
+}
+
 static void clock_timer_cb(lv_timer_t *t)
 {
     (void)t;
@@ -770,6 +899,7 @@ void ui_init(int theme)
     ui_theme_init(theme);
 
     s_screen = lv_screen_active();
+    lv_display_add_event_cb(lv_display_get_default(), invalidate_cb, LV_EVENT_INVALIDATE_AREA, NULL);
     lv_obj_remove_style_all(s_screen);
     lv_obj_remove_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_style(s_screen, &g_st.screen, 0);

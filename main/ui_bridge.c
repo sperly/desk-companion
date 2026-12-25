@@ -93,6 +93,8 @@ static const ui_host_t s_host = {
     .bg_list = backgrounds_list,
     .bg_load = backgrounds_load,
     .slide = board_slide,
+    .slide_layer = board_slide_layer,
+    .slide_layers = board_slide_layers,
 };
 
 /* ---- Wi-Fi indicator, polled; runs inside the LVGL task ---- */

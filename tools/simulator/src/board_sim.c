@@ -75,3 +75,15 @@ bool board_slide(const void *px, int32_t stride, int dir, int32_t keep_h, uint32
     (void)px; (void)stride; (void)dir; (void)keep_h; (void)ms;
     return false;
 }
+
+bool board_slide_layer(int which, const void *px, int32_t stride, int32_t x, int32_t y, int32_t w, int32_t h)
+{
+    (void)which; (void)px; (void)stride; (void)x; (void)y; (void)w; (void)h;
+    return false;
+}
+
+bool board_slide_layers(int dir, uint32_t ms)
+{
+    (void)dir; (void)ms;
+    return false;
+}

@@ -15,6 +15,8 @@ void ui_theme_apply(int idx);
 void        ui_background_get(int theme, char *out, size_t out_size);
 bool        ui_background_set(int theme, const char *file);
 const char *ui_background_error(void);
+bool        ui_background_moves(void);          /* the current background changes from left to right */
+uint32_t    ui_background_gen(void);            /* changes whenever the screen's background is restyled */
 
 /* Aurora's own colours and glass (ui_theme.c), settings ui.aurora.*: see aurora_custom(). */
 enum { UI_AURORA_BG, UI_AURORA_BG2, UI_AURORA_CARD, UI_AURORA_TEXT, UI_AURORA_ACCENT, UI_AURORA_ACCENT2, UI_AURORA_COLORS };
