@@ -373,6 +373,29 @@ int sim_shots(const char *dir, const char *only_theme)
         shot(d, dir, theme, "widgets");
         ui_close_sheets();
 
+        /* Aurora's sheet as designed, then with colours of its own. */
+        if (strcasecmp(theme, "Aurora") == 0) {
+            ui_aurora_open();
+            shot(d, dir, theme, "aurora");
+            static const char *const custom[][2] = {
+                { "ui.aurora.bg", "#0B2A1E" }, { "ui.aurora.bg2", "#3A2A0C" }, { "ui.aurora.text", "#FFF4E0" },
+                { "ui.aurora.card", "#2E6B5A" },
+                { "ui.aurora.accent", "#FFA040" }, { "ui.aurora.accent2", "#45E08C" }, { "ui.aurora.glass", "60" },
+            };
+            for (size_t k = 0; k < sizeof(custom) / sizeof(custom[0]); k++) {
+                settings_set_value(custom[k][0], custom[k][1]);
+            }
+            ui_aurora_reload();                 /* no settings listener here */
+            shot(d, dir, theme, "aurora_custom");
+            ui_close_sheets();
+            ui_show_page(0);
+            shot(d, dir, theme, "page1_custom");
+            for (size_t k = 0; k < sizeof(custom) / sizeof(custom[0]); k++) {
+                settings_unset(custom[k][0]);
+            }
+            ui_aurora_reload();
+        }
+
         /* A background image on the first and on the glassy theme: the picker, then the pages. */
         if (t == 0 || strcasecmp(theme, "Aurora") == 0) {
             char names[2][UI_BG_NAME_MAX];

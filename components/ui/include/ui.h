@@ -40,6 +40,10 @@ int         ui_get_theme(void);
 #define UI_BG_NAME_MAX 64
 void ui_background_reload(void);
 
+/* Aurora's colours and glass, settings ui.aurora.* (Settings > Theme > Aurora). Call
+ * ui_aurora_reload() when one of them changes. */
+void ui_aurora_reload(void);
+
 /* ---- Pages ---- */
 
 int  ui_page_count(void);
@@ -99,6 +103,7 @@ int  ui_settings_page_count(void);              /* cards on the Settings screen 
 const char *ui_settings_page_name(int idx);     /* ... and their names, for the screenshots */
 void ui_widgets_open(void);                     /* which widgets are on the dashboard */
 void ui_backgrounds_open(void);                 /* background image of the current theme */
+void ui_aurora_open(void);                      /* Aurora's colours, glass and image (Aurora only) */
 void ui_close_sheets(void);                     /* hide every settings sheet */
 
 #ifdef __cplusplus

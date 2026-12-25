@@ -153,6 +153,8 @@ Common settings:
 | `display.brightness` | Backlight in percent |
 | `ui.theme` | Look of the interface |
 | `ui.backgrounds` | Background image per theme, `Midnight=lake.jpg;Aurora=sky.jpg` (see below) |
+| `ui.aurora.bg`, `ui.aurora.bg2`, `ui.aurora.card`, `ui.aurora.text`, `ui.aurora.accent`, `ui.aurora.accent2` | Aurora's colours, `#RRGGBB`, empty = as designed (see below) |
+| `ui.aurora.glass` | How see-through Aurora's widgets are, 0-100 % |
 | `location.name`, `location.country` | Your place (weather, sun, moon) |
 | `mail.user`, `mail.pass`, `mail.count`, `mail.refresh_min` | Gmail address, app password, messages listed, check interval in minutes |
 | `news.feeds`, `news.count`, `news.refresh_min` | Feed URLs (space separated), headlines per feed, update interval |
@@ -182,6 +184,22 @@ progressive JPEG can have at most as many pixels as the screen (1920 x 480, abou
 are not see-through. The cards stay on top: opaque in most themes, see-through in Aurora. A
 background image costs about a fifth more time per full redraw (page or theme change); the clock
 ticking is not affected.
+
+### Aurora's colours
+
+While Aurora is the theme, the Background button in Settings > Theme becomes an Aurora button.
+Its sheet sets six colours: the left and right ends of the background gradient, the widgets'
+cards, the text, and two highlights (the first for the clock hand, icons, buttons and selections,
+the second for the small weather icons). Tap a colour, then a ready colour or the hue, saturation
+and brightness sliders; a slider saves when you let go. Default puts one colour back, Reset all
+puts back everything. The same sheet sets the glass, how see-through the widgets are (0 % solid,
+100 % none), and Aurora's background image, which takes the place of the gradient.
+
+Colours that go with the ones you pick follow along: with a new background the dividers, the
+flip-clock flaps and (unless they have a colour of their own) the widgets take on its hue at the
+same lightness; the widgets' borders are a lighter shade of their colour; the dimmer text is mixed
+from the text and widget colours; and text on a highlighted button turns dark or light to stay
+readable.
 
 ### Setting up Spotify
 

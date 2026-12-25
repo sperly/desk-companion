@@ -46,6 +46,9 @@ static void on_ui_setting(const char *key, void *ctx)
     } else if (strcmp(key, "ui.backgrounds") == 0) {
         ui_background_reload();
         board_lvgl_unlock();
+    } else if (strncmp(key, "ui.aurora.", 10) == 0) {
+        ui_aurora_reload();
+        board_lvgl_unlock();
     } else {
         board_lvgl_unlock();
     }

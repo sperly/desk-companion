@@ -8,6 +8,8 @@
  *             widget's own sheet (ui_settings_page_t.open).
  *   widgets   which compiled-in widgets are on the dashboard, and a layout reset.
  *   background  the background image of the current theme, from the files the host lists.
+ *   aurora      Aurora's colours, glass and background (ui_aurora.c), in place of the
+ *               background button while Aurora is the theme.
  *
  * Values are read and written through the settings registry; the device applies them
  * with its own listeners. Everything uses the shared styles, so it restyles with the
@@ -47,7 +49,9 @@ static int s_sheet_n;
 
 static lv_obj_t *s_settings;
 static lv_obj_t *s_tiles[MAX_THEMES];
-static lv_obj_t *s_bg_value;            /* the background tile's file name */
+static lv_obj_t *s_tile_names[MAX_THEMES], *s_tile_dots[MAX_THEMES][3];
+static lv_obj_t *s_bg_head, *s_bg_value;        /* the background tile's heading and file name */
+static lv_obj_t *s_bg_back_to;                  /* where the background sheet's back button goes */
 
 /* Background sheet: "None" and the image files, for the current theme. */
 #define BG_FILES_MAX 32
@@ -193,11 +197,16 @@ static void back_cb(lv_event_t *e)
 
 lv_obj_t *ui_sheet_create(const char *title)
 {
+    return ui_sheet_create_back(title, back_cb, NULL);
+}
+
+lv_obj_t *ui_sheet_create_back(const char *title, lv_event_cb_t back_fn, void *user_data)
+{
     lv_obj_t *s = sheet_new();
     lv_obj_t *back = ui_button(s, 64, 64, &g_st.btn);
     lv_obj_set_pos(back, MARGIN, MARGIN);
     ui_icon(back, &g_st.btn_icon, false, IC_CHEVRON_LEFT);
-    lv_obj_add_event_cb(back, back_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(back, back_fn, LV_EVENT_CLICKED, user_data);
 
     lv_obj_t *t = ui_label(s, &g_st.heading, title ? title : "");
     lv_obj_set_pos(t, MARGIN + 84, MARGIN + 22);
@@ -224,7 +233,6 @@ void ui_sheet_open(lv_obj_t *sheet)
 
 static void open_page(int idx);
 static void open_widgets(void);
-static void open_backgrounds(void);
 static void widgets_refresh(void);
 static void dashboard_refresh(void);
 static void pages_refresh(void);
@@ -246,7 +254,11 @@ static void tile_cb(lv_event_t *e)
 static void background_tile_cb(lv_event_t *e)
 {
     (void)e;
-    open_backgrounds();
+    if (ui_get_theme() == ui_aurora_theme()) {
+        ui_aurora_open();
+    } else {
+        ui_backgrounds_open_from(NULL);
+    }
 }
 
 static void brightness_cb(lv_event_t *e)
@@ -288,8 +300,6 @@ static void build_theme_card(lv_obj_t *parent)
         lv_obj_set_flex_grow(tile, 1);
         lv_obj_set_height(tile, 96);
         lv_obj_set_style_radius(tile, t->card_radius ? 16 : 0, 0);
-        lv_obj_set_style_bg_color(tile, C(t->bg), 0);
-        lv_obj_set_style_bg_grad_color(tile, C(t->bg2), 0);
         lv_obj_set_style_bg_grad_dir(tile, LV_GRAD_DIR_VER, 0);
         lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
         lv_obj_set_style_border_width(tile, 2, 0);          /* colour and width follow the selection */
@@ -300,21 +310,20 @@ static void build_theme_card(lv_obj_t *parent)
         lv_obj_t *name = lv_label_create(tile);
         lv_label_set_text(name, ui_theme_name(i));
         lv_obj_set_style_text_font(name, ui_font(t->family, UI_BOLD, 26), 0);
-        lv_obj_set_style_text_color(name, C(t->text), 0);
         lv_obj_align(name, LV_ALIGN_TOP_LEFT, 14, 10);
+        s_tile_names[i] = name;
 
         lv_obj_t *dots = plain_box(tile);
         lv_obj_set_size(dots, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
         lv_obj_set_flex_flow(dots, LV_FLEX_FLOW_ROW);
         lv_obj_set_style_pad_gap(dots, 8, 0);
         lv_obj_align(dots, LV_ALIGN_BOTTOM_LEFT, 14, -12);
-        const uint32_t swatch[3] = { t->accent, t->accent2, t->text };
         for (int k = 0; k < 3; k++) {
             lv_obj_t *d = plain_box(dots);
             lv_obj_set_size(d, 22, 22);
             lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
-            lv_obj_set_style_bg_color(d, C(swatch[k]), 0);
             lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
+            s_tile_dots[i][k] = d;
         }
     }
 
@@ -329,8 +338,21 @@ static void build_theme_card(lv_obj_t *parent)
     lv_obj_set_flex_flow(bg, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(bg, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     lv_obj_add_event_cb(bg, background_tile_cb, LV_EVENT_CLICKED, NULL);
-    ui_label(bg, &g_st.heading, "BACKGROUND");
+    s_bg_head = ui_label(bg, &g_st.heading, "BACKGROUND");
     s_bg_value = ui_one_line(bg, &g_st.text_strong, "");
+}
+
+/* A theme tile in its own theme's colours (Aurora's can change). */
+static void tile_paint(int i)
+{
+    const ui_theme_t *t = ui_theme_at(i);
+    lv_obj_set_style_bg_color(s_tiles[i], C(t->bg), 0);
+    lv_obj_set_style_bg_grad_color(s_tiles[i], C(t->bg2), 0);
+    lv_obj_set_style_text_color(s_tile_names[i], C(t->text), 0);
+    const uint32_t swatch[3] = { t->accent, t->accent2, t->text };
+    for (int k = 0; k < 3; k++) {
+        lv_obj_set_style_bg_color(s_tile_dots[i][k], C(swatch[k]), 0);
+    }
 }
 
 static void build_brightness_card(lv_obj_t *parent)
@@ -992,9 +1014,20 @@ static lv_obj_t *bg_tile(int i, const char *text)
     return t;
 }
 
+static void bg_back_cb(lv_event_t *e)
+{
+    (void)e;
+    if (s_bg_back_to) {
+        ui_sheet_open(s_bg_back_to);
+        ui_aurora_refresh();
+    } else {
+        ui_settings_open();
+    }
+}
+
 static void build_backgrounds(void)
 {
-    s_bg_sheet = ui_sheet_create("BACKGROUND");
+    s_bg_sheet = ui_sheet_create_back("BACKGROUND", bg_back_cb, NULL);
     s_bg_title = ui_label(s_bg_sheet, &g_st.text_muted, "");
     lv_obj_set_pos(s_bg_title, MARGIN, MARGIN + 84);
 
@@ -1015,8 +1048,9 @@ static void build_backgrounds(void)
 }
 
 /* The files are listed again on every open: the card may have changed. */
-static void open_backgrounds(void)
+void ui_backgrounds_open_from(lv_obj_t *back_to)
 {
+    s_bg_back_to = back_to;
     if (!s_bg_sheet) {
         build_backgrounds();
     }
@@ -1211,13 +1245,21 @@ void ui_settings_refresh(void)
         const ui_theme_t *t = ui_theme_at(i);
         lv_obj_set_style_border_width(s_tiles[i], sel ? 5 : 2, 0);
         lv_obj_set_style_border_color(s_tiles[i], C(sel ? t->accent : t->divider), 0);
+        tile_paint(i);
     }
-    char bg[UI_BG_NAME_MAX];
-    ui_background_get(cur, bg, sizeof(bg));
-    lv_label_set_text(s_bg_value, bg[0] ? bg : "None");
+    if (cur == ui_aurora_theme()) {
+        lv_label_set_text(s_bg_head, "AURORA");
+        lv_label_set_text(s_bg_value, "Customise");
+    } else {
+        char bg[UI_BG_NAME_MAX];
+        ui_background_get(cur, bg, sizeof(bg));
+        lv_label_set_text(s_bg_head, "BACKGROUND");
+        lv_label_set_text(s_bg_value, bg[0] ? bg : "None");
+    }
     if (sheet_visible(s_bg_sheet)) {
         bg_refresh();
     }
+    ui_aurora_refresh();
 
     const int b = (int)settings_get_int("display.brightness", 60);
     lv_bar_set_value(s_bar, b, LV_ANIM_OFF);
@@ -1266,5 +1308,5 @@ void ui_widgets_open(void)
 
 void ui_backgrounds_open(void)
 {
-    open_backgrounds();
+    ui_backgrounds_open_from(NULL);
 }

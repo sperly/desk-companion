@@ -5,16 +5,21 @@
  * shared styles in g_st, and applying a theme rewrites those styles in place,
  * so switching themes restyles the whole UI live without rebuilding anything.
  * The order here must match theme_id_t in settings.h.
+ *
+ * THEME_DEFS holds the themes as designed; THEMES is what is shown. They differ only for
+ * Aurora, whose colours and glass the user can change (ui.aurora.*, see aurora_custom()).
  */
 
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
 #include "misc/cache/lv_cache.h"     /* lv_image_cache_drop */
 #include "ui_internal.h"
 
-static const ui_theme_t THEMES[] = {
+static const ui_theme_t THEME_DEFS[] = {
     {
         .name = "Midnight",
         .description = "Deep blue, soft cards, cool accents",
@@ -53,7 +58,7 @@ static const ui_theme_t THEMES[] = {
         .description = "Dark violet gradient with glassy cards and neon accents",
         .family = UI_SANS, .digits = UI_SANS, .dark = true,
         .bg_mode = UI_BG_HORIZONTAL, .bg = 0x09123A, .bg2 = 0x3A1257,
-        .card = 0x7C70E8, .card_opa = 46, .card_border = 0xB5ACFF, .card_border_opa = 80, .card_border_w = 2,
+        .card = 0x7C70E8, .card_opa = 51, .card_border = 0xB5ACFF, .card_border_opa = 80, .card_border_w = 2,
         .card_radius = 38, .shadow_w = 0,
         .text = 0xFFFFFF, .muted = 0xB7B0E0, .accent = 0x7CF5D2, .accent2 = 0xFF7AC8, .on_accent = 0x10133A,
         .divider = 0x5A4FA0,
@@ -94,18 +99,289 @@ static const ui_theme_t THEMES[] = {
     },
 };
 
-#define THEME_COUNT ((int)(sizeof(THEMES) / sizeof(THEMES[0])))
+#define THEME_COUNT ((int)(sizeof(THEME_DEFS) / sizeof(THEME_DEFS[0])))
+
+static ui_theme_t THEMES[THEME_COUNT];
+static bool s_themes_ready;
 
 ui_styles_t g_st;
 static int s_theme = 0;
 static bool s_ready;
 
+static void themes_build(void);
+
+static const ui_theme_t *themes(void)
+{
+    if (!s_themes_ready) {
+        themes_build();
+    }
+    return THEMES;
+}
+
+/* Names come from the designed table: the settings registry asks for them before start-up. */
 int ui_theme_count(void) { return THEME_COUNT; }
-const char *ui_theme_name(int i) { return i >= 0 && i < THEME_COUNT ? THEMES[i].name : "?"; }
-const char *ui_theme_description(int i) { return i >= 0 && i < THEME_COUNT ? THEMES[i].description : ""; }
+const char *ui_theme_name(int i) { return i >= 0 && i < THEME_COUNT ? THEME_DEFS[i].name : "?"; }
+const char *ui_theme_description(int i) { return i >= 0 && i < THEME_COUNT ? THEME_DEFS[i].description : ""; }
 int ui_get_theme(void) { return s_theme; }
-const ui_theme_t *ui_theme_current(void) { return &THEMES[s_theme]; }
-const ui_theme_t *ui_theme_at(int i) { return i >= 0 && i < THEME_COUNT ? &THEMES[i] : NULL; }
+const ui_theme_t *ui_theme_current(void) { return &themes()[s_theme]; }
+const ui_theme_t *ui_theme_at(int i) { return i >= 0 && i < THEME_COUNT ? &themes()[i] : NULL; }
+
+/* ---------------------------------------------------------------- Aurora --- */
+
+/*
+ * Aurora's settings: the two ends of the background gradient, the widgets' cards, the text
+ * and the two highlights, each "#RRGGBB" ("" = as designed), and the glass, how see-through
+ * the cards are in percent. The colours that go with them follow when one is changed:
+ *   background  the dividers and flip-clock flaps keep their place relative to it (hue
+ *               turned, saturation and lightness scaled alike), and so do the cards and
+ *               their borders unless the cards have a colour of their own;
+ *   widgets     the card borders are a lighter shade of it;
+ *   text        the muted text is mixed from it and the cards, the clock digits use it;
+ *   highlight 1 the text on highlighted fills turns dark or light to stay readable.
+ * When a colour is as designed, what goes with it stays as designed too.
+ */
+#define AURORA_NAME "Aurora"
+
+static const char *const AURORA_KEYS[UI_AURORA_COLORS] = {
+    "ui.aurora.bg", "ui.aurora.bg2", "ui.aurora.card", "ui.aurora.text", "ui.aurora.accent", "ui.aurora.accent2",
+};
+
+static const char *const AURORA_LABELS[UI_AURORA_COLORS] = {
+    "Background left", "Background right", "Widgets", "Text", "Highlight 1", "Highlight 2",
+};
+
+int ui_aurora_theme(void)
+{
+    for (int i = 0; i < THEME_COUNT; i++) {
+        if (strcmp(THEME_DEFS[i].name, AURORA_NAME) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+const char *ui_aurora_key(int which)
+{
+    return which >= 0 && which < UI_AURORA_COLORS ? AURORA_KEYS[which] : "";
+}
+
+const char *ui_aurora_label(int which)
+{
+    return which >= 0 && which < UI_AURORA_COLORS ? AURORA_LABELS[which] : "";
+}
+
+static uint32_t aurora_pick(const ui_theme_t *t, int which)
+{
+    switch (which) {
+    case UI_AURORA_BG: return t->bg;
+    case UI_AURORA_BG2: return t->bg2;
+    case UI_AURORA_CARD: return t->card;
+    case UI_AURORA_TEXT: return t->text;
+    case UI_AURORA_ACCENT: return t->accent;
+    default: return t->accent2;
+    }
+}
+
+uint32_t ui_aurora_default(int which)
+{
+    const int idx = ui_aurora_theme();
+    return idx < 0 ? 0 : aurora_pick(&THEME_DEFS[idx], which);
+}
+
+uint32_t ui_aurora_color(int which)
+{
+    const int idx = ui_aurora_theme();
+    return idx < 0 ? 0 : aurora_pick(&themes()[idx], which);
+}
+
+/* "#RRGGBB" or "RRGGBB" to 0xRRGGBB; false for anything else. */
+bool ui_color_parse(const char *s, uint32_t *out)
+{
+    if (s[0] == '#') {
+        s++;
+    }
+    if (strlen(s) != 6) {
+        return false;
+    }
+    char *end = NULL;
+    const unsigned long v = strtoul(s, &end, 16);
+    if (*end) {
+        return false;
+    }
+    *out = (uint32_t)v;
+    return true;
+}
+
+static uint32_t setting_color(const char *key, uint32_t def)
+{
+    char v[16] = "";
+    uint32_t c;
+    if (settings_get_value(key, v, sizeof(v), false) != ESP_OK || !v[0] || !ui_color_parse(v, &c)) {
+        return def;
+    }
+    return c;
+}
+
+int ui_aurora_glass(void)
+{
+    const int g = (int)settings_get_int("ui.aurora.glass", UI_AURORA_GLASS_DEFAULT);
+    return g < 0 ? 0 : g > 100 ? 100 : g;
+}
+
+/* Hue in degrees, saturation and value 0-1. */
+typedef struct {
+    float h, s, v;
+} hsv_t;
+
+static hsv_t to_hsv(uint32_t c)
+{
+    const float r = ((c >> 16) & 0xFF) / 255.0f, g = ((c >> 8) & 0xFF) / 255.0f, b = (c & 0xFF) / 255.0f;
+    const float mx = fmaxf(r, fmaxf(g, b)), mn = fminf(r, fminf(g, b)), d = mx - mn;
+    hsv_t o = { 0, mx > 0 ? d / mx : 0, mx };
+    if (d > 0) {
+        o.h = mx == r ? 60.0f * fmodf((g - b) / d, 6.0f) : mx == g ? 60.0f * ((b - r) / d + 2) : 60.0f * ((r - g) / d + 4);
+        if (o.h < 0) {
+            o.h += 360.0f;
+        }
+    }
+    return o;
+}
+
+uint32_t ui_color_hsv(float h, float s, float v)
+{
+    h = fmodf(h, 360.0f);
+    if (h < 0) {
+        h += 360.0f;
+    }
+    s = fminf(fmaxf(s, 0), 1);
+    v = fminf(fmaxf(v, 0), 1);
+    const float c = v * s, x = c * (1 - fabsf(fmodf(h / 60.0f, 2) - 1)), m = v - c;
+    float r = 0, g = 0, b = 0;
+    switch ((int)(h / 60.0f) % 6) {
+    case 0: r = c; g = x; break;
+    case 1: r = x; g = c; break;
+    case 2: g = c; b = x; break;
+    case 3: g = x; b = c; break;
+    case 4: r = x; b = c; break;
+    default: r = c; b = x; break;
+    }
+    return ((uint32_t)lroundf((r + m) * 255) << 16) | ((uint32_t)lroundf((g + m) * 255) << 8) |
+           (uint32_t)lroundf((b + m) * 255);
+}
+
+void ui_color_to_hsv(uint32_t c, float *h, float *s, float *v)
+{
+    const hsv_t o = to_hsv(c);
+    *h = o.h;
+    *s = o.s;
+    *v = o.v;
+}
+
+static uint32_t mix(uint32_t a, uint32_t b, int a_parts)      /* a_parts of 255 from a */
+{
+    uint32_t o = 0;
+    for (int sh = 0; sh <= 16; sh += 8) {
+        const int ca = (a >> sh) & 0xFF, cb = (b >> sh) & 0xFF;
+        o |= (uint32_t)((ca * a_parts + cb * (255 - a_parts) + 127) / 255) << sh;
+    }
+    return o;
+}
+
+/* Perceived lightness, 0-1 (Rec. 601 weights). */
+static float lum(uint32_t c)
+{
+    return (((c >> 16) & 0xFF) * 0.299f + ((c >> 8) & 0xFF) * 0.587f + (c & 0xFF) * 0.114f) / 255.0f;
+}
+
+/* A designed colour moved the way the background moved: hue turned by dh and saturation
+ * scaled by ks, at the designed colour's lightness times kl. Lightness rather than HSV value,
+ * since a yellow looks much lighter than a violet of the same value. */
+static uint32_t follow(uint32_t c, float dh, float ks, float kl)
+{
+    const hsv_t o = to_hsv(c);
+    const float want = fminf(lum(c) * kl, 1.0f);
+    float v = o.v;
+    uint32_t out = ui_color_hsv(o.h + dh, o.s * ks, v);
+    for (int i = 0; i < 4 && lum(out) > 0.001f; i++) {      /* lightness is nearly linear in value */
+        v = fminf(v * want / lum(out), 1.0f);
+        out = ui_color_hsv(o.h + dh, o.s * ks, v);
+    }
+    return out;
+}
+
+static void aurora_custom(ui_theme_t *t, const ui_theme_t *def)
+{
+    t->bg = setting_color(AURORA_KEYS[UI_AURORA_BG], def->bg);
+    t->bg2 = setting_color(AURORA_KEYS[UI_AURORA_BG2], def->bg2);
+    t->text = setting_color(AURORA_KEYS[UI_AURORA_TEXT], def->text);
+    t->accent = setting_color(AURORA_KEYS[UI_AURORA_ACCENT], def->accent);
+    t->accent2 = setting_color(AURORA_KEYS[UI_AURORA_ACCENT2], def->accent2);
+    t->card_opa = (uint8_t)((100 - ui_aurora_glass()) * 255 / 100);
+
+    if (t->bg != def->bg || t->bg2 != def->bg2) {
+        const uint32_t was_c = mix(def->bg, def->bg2, 128), now_c = mix(t->bg, t->bg2, 128);
+        const hsv_t was = to_hsv(was_c), now = to_hsv(now_c);
+        const float dh = now.h - was.h;
+        const float ks = was.s > 0 ? now.s / was.s : 1, kl = lum(was_c) > 0 ? lum(now_c) / lum(was_c) : 1;
+        /* The glass keeps its lightness; what is drawn in the background's own shade follows it. */
+        t->card = follow(def->card, dh, ks, 1);
+        t->card_border = follow(def->card_border, dh, ks, 1);
+        t->divider = follow(def->divider, dh, ks, kl);
+        t->flap = follow(def->flap, dh, ks, kl);
+        t->flap_split = follow(def->flap_split, dh, ks, kl);
+    }
+    const uint32_t card = setting_color(AURORA_KEYS[UI_AURORA_CARD], def->card);
+    if (card != def->card) {
+        t->card = card;
+        t->card_border = mix(0xFFFFFF, card, 115);
+    }
+    if (t->text != def->text || t->card != def->card) {
+        t->muted = mix(t->text, t->card, 150);
+    }
+    if (t->text != def->text) {
+        t->flap_text = t->text;
+    }
+    if (t->accent != def->accent) {
+        const uint32_t a = t->accent;
+        const int lum = (int)(((a >> 16) & 0xFF) * 299 + ((a >> 8) & 0xFF) * 587 + (a & 0xFF) * 114) / 1000;
+        t->on_accent = lum > 140 ? def->on_accent : 0xFFFFFF;
+    }
+}
+
+static void themes_build(void)
+{
+    memcpy(THEMES, THEME_DEFS, sizeof(THEMES));
+    const int a = ui_aurora_theme();
+    if (a >= 0) {
+        aurora_custom(&THEMES[a], &THEME_DEFS[a]);
+    }
+    s_themes_ready = true;
+}
+
+static bool s_aurora_hold, s_aurora_pending;
+
+void ui_aurora_hold(bool hold)
+{
+    s_aurora_hold = hold;
+    if (!hold && s_aurora_pending) {
+        s_aurora_pending = false;
+        ui_aurora_reload();
+    }
+}
+
+void ui_aurora_reload(void)
+{
+    if (s_aurora_hold) {
+        s_aurora_pending = true;
+        return;
+    }
+    themes_build();
+    if (s_ready && s_theme == ui_aurora_theme()) {
+        ui_set_theme(s_theme);          /* restyles everything, settings included */
+    } else if (s_ready) {
+        ui_settings_refresh();          /* the Aurora tile shows its colours */
+    }
+}
 
 static void st_reset(lv_style_t *s)
 {
@@ -192,7 +468,7 @@ void ui_background_get(int theme, char *out, size_t out_size)
 {
     out[0] = '\0';
     if (theme >= 0 && theme < THEME_COUNT) {
-        bg_find_t f = { THEMES[theme].name, out, out_size };
+        bg_find_t f = { THEME_DEFS[theme].name, out, out_size };
         bg_entries(bg_find, &f);
     }
 }
@@ -223,11 +499,11 @@ bool ui_background_set(int theme, const char *file)
         return false;
     }
     char list[BG_LIST_MAX] = "";
-    bg_build_t b = { THEMES[theme].name, list, sizeof(list), false };
+    bg_build_t b = { THEME_DEFS[theme].name, list, sizeof(list), false };
     bg_entries(bg_keep, &b);
     if (file[0] && !b.full) {
         const size_t used = strlen(list);
-        const int n = snprintf(list + used, sizeof(list) - used, "%s%s=%s", used ? ";" : "", THEMES[theme].name, file);
+        const int n = snprintf(list + used, sizeof(list) - used, "%s%s=%s", used ? ";" : "", THEME_DEFS[theme].name, file);
         b.full = n < 0 || (size_t)n >= sizeof(list) - used;
     }
     if (b.full) {
@@ -326,7 +602,7 @@ void ui_background_reload(void)
         return;
     }
     s_bg_key[0] = '\0';            /* the file may have changed on the card */
-    screen_style(s_theme, &THEMES[s_theme]);
+    screen_style(s_theme, &themes()[s_theme]);
     lv_obj_report_style_change(&g_st.screen);
     lv_obj_report_style_change(&g_st.sheet);
 }
@@ -471,6 +747,7 @@ static void apply(int idx, const ui_theme_t *t)
 void ui_theme_init(int idx)
 {
     s_theme = idx >= 0 && idx < THEME_COUNT ? idx : 0;
+    themes_build();
     apply(s_theme, &THEMES[s_theme]);
     s_ready = true;
 }
@@ -481,6 +758,6 @@ void ui_theme_apply(int idx)
         return;
     }
     s_theme = idx;
-    apply(idx, &THEMES[idx]);
+    apply(idx, &themes()[idx]);
     lv_obj_report_style_change(NULL);
 }
