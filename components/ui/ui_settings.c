@@ -956,8 +956,8 @@ static void bg_refresh(void)
     const int theme = ui_get_theme();
     char cur[UI_BG_NAME_MAX];
     ui_background_get(theme, cur, sizeof(cur));
-    char title[96];
-    snprintf(title, sizeof(title), "For the %s theme. JPEG files from the folder backgrounds on the uSD card.",
+    char title[128];
+    snprintf(title, sizeof(title), "For the %s theme. JPEG, PNG, BMP or GIF files from the folder backgrounds on the uSD card.",
              ui_theme_name(theme));
     lv_label_set_text(s_bg_title, title);
     for (int i = 0; i <= s_bg_n; i++) {
@@ -969,7 +969,7 @@ static void bg_refresh(void)
     if (err[0]) {
         lv_label_set_text(s_bg_status, err);
     } else if (!s_bg_n) {
-        lv_label_set_text(s_bg_status, "No images found. Put JPEG files in a folder named backgrounds on the uSD card.");
+        lv_label_set_text(s_bg_status, "No images found. Put JPEG, PNG, BMP or GIF files in a folder named backgrounds on the uSD card.");
     } else {
         lv_label_set_text(s_bg_status, "");
     }

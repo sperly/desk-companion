@@ -72,7 +72,7 @@ list(APPEND core_src
     ${comp}/settings/settings.c ${comp}/net/net_settings.c ${comp}/net/net_zones.c
     ${comp}/net/net_wifi_sheet.c ${comp}/net/net_time_sheet.c ${comp}/net/preview.c ${comp}/audio/sounds.c
     ${root}/main/ui_bridge.c ${root}/main/core_settings.c ${root}/main/sd_config.c
-    ${root}/main/backgrounds.c)
+    ${root}/main/backgrounds.c ${root}/main/stb_image_impl.c)
 
 file(GLOB_RECURSE lvgl_src RELATIVE ${lvgl}/src ${lvgl}/src/*.c)
 list(FILTER lvgl_src EXCLUDE REGEX "(^|/)(drivers|test)/")
@@ -100,7 +100,7 @@ target_include_directories(sim_common INTERFACE
     ${gen} ${CMAKE_CURRENT_SOURCE_DIR}/include ${lvgl} ${lvgl}/include ${lvgl}/src
     ${comp}/settings/include ${comp}/net/include ${comp}/sdcard/include ${comp}/webclient/include
     ${comp}/board/include ${comp}/audio/include ${comp}/location/include ${comp}/ui/include
-    ${comp}/ui ${root}/main)
+    ${comp}/ui ${root}/main ${root}/vendor/stb)
 target_compile_definitions(sim_common INTERFACE _GNU_SOURCE LV_CONF_INCLUDE_SIMPLE)
 target_link_libraries(sim_common INTERFACE PkgConfig::SIM_DEPS)
 add_dependencies(sim_common sim_headers)

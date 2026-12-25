@@ -172,13 +172,16 @@ card out of shared drives.
 
 ### Background images
 
-Each theme can show a picture instead of its own background. Put JPEG files in a folder named
-`backgrounds` at the root of the uSD card, then choose one in Settings > Theme > Background; the
-choice is for the current theme, so every theme can have its own. Images of any size work: they
-are scaled to cover the 1920 x 480 screen and centred, and what sticks out is cropped, so a wide
-panorama fits best. Only JPEG is read (not PNG). The cards stay on top: opaque in most themes,
-see-through in Aurora. A background image costs about a fifth more time per full redraw (page or
-theme change); the clock ticking is not affected.
+Each theme can show a picture instead of its own background. Put JPEG, PNG, BMP or GIF files in a
+folder named `backgrounds` at the root of the uSD card, then choose one in Settings > Theme >
+Background; the choice is for the current theme, so every theme can have its own. Pictures are
+scaled to cover the 1920 x 480 screen and centred, and what sticks out is cropped, so a wide
+panorama fits best. JPEG photos can be any size, except progressive JPEGs. PNG, BMP, GIF and
+progressive JPEG can have at most as many pixels as the screen (1920 x 480, about 0.9 megapixels;
+1280 x 720 is fine too), and a larger one is refused with its size shown in Settings. A GIF shows its first frame only, and transparent parts of a PNG
+are not see-through. The cards stay on top: opaque in most themes, see-through in Aurora. A
+background image costs about a fifth more time per full redraw (page or theme change); the clock
+ticking is not affected.
 
 ### Setting up Spotify
 

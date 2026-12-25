@@ -1,7 +1,7 @@
 #pragma once
 
 /*
- * Background images for the themes: JPEG files in BACKGROUNDS_DIR on the uSD card,
+ * Background images for the themes: JPEG, PNG, BMP and GIF files in BACKGROUNDS_DIR on the uSD card,
  * listed for the settings and decoded to fill the screen. Which theme uses which file
  * is the UI's setting ui.backgrounds; this only reads files. Shared with the simulator.
  */
